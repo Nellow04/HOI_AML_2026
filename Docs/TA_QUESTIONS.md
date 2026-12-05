@@ -1,7 +1,7 @@
 # Questions for Teaching Assistant (Stephany Ortuño)
 
-> **Nota per il team:** Tutte le domande già chiarite in `Docs/Q&A.txt` (soglia Active Object 2–5 mm tra mesh 3D, split 80/10/10 per video, augmentation solo su train, intrinsics dalla cartella `calibration/` del DexYCB originale) sono state **escluse** da questo elenco per non fare domande ridondanti.  
-> Le domande qui sotto sono già scritte in **inglese** pronte da copiare/incollare su Discord o porre al ricevimento di mercoledì (17:00–18:00).
+> **Team note:** All questions already answered in `Docs/Q&A.txt` (Active Object 2–5 mm 3D mesh-to-mesh distance threshold, 80/10/10 video-level split, train-only data augmentation, camera intrinsics from the original DexYCB `calibration/` folder) have been **excluded** to avoid repetition.  
+> All questions below are ready to copy-paste on Discord or ask during the weekly Wednesday TA meeting (17:00–18:00).
 
 ---
 
