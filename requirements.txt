@@ -1,0 +1,34 @@
+# ==============================================================================
+# HOI_AML_2026 — Core Python Dependencies (Hardware-Agnostic)
+# ==============================================================================
+# NOTE: Install PyTorch + TorchVision FIRST using the CUDA wheel matching your
+# environment (Local Windows GPU / PoliTO Linux HPC Cluster / Google Colab):
+#   https://pytorch.org/get-started/locally/
+# Example (CUDA 12.4):
+#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cu124
+#
+# Then install the remaining dependencies:
+#   pip install -r requirements.txt
+
+numpy>=1.26,<2.0
+scipy>=1.11
+pyyaml>=6.0
+opencv-python>=4.9
+pillow>=10.0
+matplotlib>=3.8
+tqdm>=4.66
+pandas>=2.1
+pyarrow>=15.0
+
+# 3D geometry, meshes, and MANO hand model
+trimesh>=4.2
+rtree>=1.2
+smplx>=0.1.28
+
+# Vision Transformer & model utilities
+timm>=0.9.16
+einops>=0.7.0
+
+# Experiment tracking (Lab 3 & Lab 5 standard)
+wandb>=0.16.0
+psutil>=5.9

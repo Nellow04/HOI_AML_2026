@@ -1,0 +1,63 @@
+StephanyChanelo — 20/11/2026 12:49
+Hi everyone,  🙋‍♀️ 
+
+I'm Stephany Ortuño, the teaching assistant for this project.
+
+We will use this channel to answer questions about the project. Also we need to coordinate our weekly meetings. The session will be from 17:00 to 18:00. Please, select the best day for you. Just take on count that I will consider the day with more votes, including the votes of another course.
+
+Il sondaggio di StephanyChanelo Pick the best day for you. è terminato. — 23/11/2026 12:50
+Wednesday
+Risposta vincente • 52%
+
+Visualizza il sondaggio
+StephanyChanelo — 23/11/2026 12:54
+Hi everyone, 🙋‍♀️ 
+
+Based on the poll results, we will meet online from 17:00 to 18:00 on Wednesday starting this week. We will use always the same link:
+https://meet.google.com/haq-dbod-cpp
+
+StephanyChanelo — 25/11/2026 17:29
+HaMeR: https://geopavlakos.github.io/hamer/
+DexYCB: https://dex-ycb.github.io/
+
+Rosario Marco Grifasi — 27/11/2026 11:46
+Goodmorning, I have a question about the first part of the project. The text says: "Active Object Definition
+The dataset contains annotations for all objects present in a scene. Because this project targets Hand-Object Interaction (HOI), an active object is strictly defined as an object in direct contact with the hand in a given frame. Frames without active contact must be identified and handled accordingly". For this part do we have to use a model to identify the images without contact or do we have to use 3D distances between meshes or distance between joints and objects? Thanks in advance 
+StephanyChanelo — 27/11/2026 11:49
+Hi, @Rosario Marco Grifasi. You can use 3D distances between meshes 👍
+Rosario Marco Grifasi — 27/11/2026 11:50
+Thanks. Is there a recommended threshold for this part of the task?
+StephanyChanelo — 27/11/2026 13:48
+A couple of mm is okay, between 2-5 mm.
+
+Ameer Attaa — 30/11/2026 17:47
+Hi Stephany 
+I have a question about the data division 
+The split: how the 80/10/10 supposed to be  done (by grab or  photo ) ?
+StephanyChanelo — 30/11/2026 21:39
+Hi @Ameer Attaa when you say "by grab" are you referring by video?
+Ameer Attaa — 30/11/2026 21:41
+yes each video group of pictures
+because the pictures within one video are very similar
+StephanyChanelo — 30/11/2026 21:42
+By video is okay
+Ameer Attaa — 30/11/2026 21:43
+ok ,thank you
+
+FederalSubset1 [CIRI],  — 01/12/2026 10:53
+Morning. Regarding the filtering and data augmentation, should we apply them to 10% of the whole dataset? Shouldn't the final dataset get smaller? 
+StephanyChanelo — 01/12/2026 14:19
+Hi, in this link you could find the dataset for the project: https://drive.google.com/file/d/1Ehh92wDE3CWAiKG7E9E73HjN2Xk2XfEk
+You need to split this dataset in 80% for train, 10% for validation and 10% for test. The data augmentation should be applied to the train split.
+Google Docs
+20200709-subject-01.tar.gz
+FederalSubset1 [CIRI],  — 01/12/2026 15:17
+Perfect! Thank you so much 
+
+gualphanet — 02/12/2026 12:15
+Good morning, in order to visualize the axis of each object like in figure 2 of the project pdf, we need intrinsics of each camera right? Do we have to take them from the calibration folder of the original Dex-ycb dataset? Thank you very much
+StephanyChanelo — 02/12/2026 12:16
+Good morning, yes take them from the calibration folder of the original dataset 👍
+gualphanet — 02/12/2026 14:10
+ok thank you
+

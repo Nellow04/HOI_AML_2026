@@ -1,0 +1,60 @@
+# ==============================================================================
+# Dataset & external 3D assets (NEVER push datasets to GitHub - Lab 3 rule!)
+# ==============================================================================
+dataset/*
+!dataset/.gitkeep
+Docs/dataset/
+*.tar.gz
+*.tar
+*.tgz
+*.zip
+*.7z
+*.npz
+*.npy
+*.pkl
+*.obj
+*.ply
+*.stl
+*.parquet
+*.h5
+*.hdf5
+
+# ==============================================================================
+# Model checkpoints, logs & outputs
+# ==============================================================================
+checkpoints/*
+!checkpoints/.gitkeep
+outputs/
+results/
+logs/
+wandb/
+*.pth
+*.pt
+*.ckpt
+*.safetensors
+*.onnx
+
+# ==============================================================================
+# Python, virtual environments & caches
+# ==============================================================================
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# ==============================================================================
+# Jupyter & IDE / OS files
+# ==============================================================================
+.ipynb_checkpoints/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+.env
+*.local.yaml

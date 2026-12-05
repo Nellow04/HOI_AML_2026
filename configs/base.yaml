@@ -1,0 +1,93 @@
+# ==============================================================================
+# Base Configuration — HOI_AML_2026 (Hardware-Agnostic)
+# ==============================================================================
+# Paths can be overridden via environment variables so the exact same repo works
+# seamlessly on local Windows PCs, PoliTO HPC Cluster (Linux/SLURM), and Colab:
+#   DEXYCB_DIR     -> path to extracted DexYCB root (contains subject-01, calibration, models)
+#   MANO_DIR       -> path to folder containing MANO_RIGHT.pkl / MANO_LEFT.pkl
+#   HAMER_CKPT_DIR -> path to pretrained HaMeR checkpoints
+#   OUTPUT_DIR     -> path for trained checkpoints and evaluation artifacts
+
+experiment:
+  name: "hoi_aml_2026_base"
+  seed: 42
+
+paths:
+  dexycb_dir: "${DEXYCB_DIR:-dataset/dexycb}"
+  subject_subdir: "20200709-subject-01"
+  calibration_subdir: "calibration"
+  models_subdir: "models"
+  mano_dir: "${MANO_DIR:-dataset/mano}"
+  hamer_ckpt_dir: "${HAMER_CKPT_DIR:-checkpoints/hamer}"
+  splits_dir: "configs/splits"
+  output_dir: "${OUTPUT_DIR:-checkpoints}"
+
+dataset:
+  split_ratios:
+    train: 0.80
+    val: 0.10
+    test: 0.10
+  split_by: "sequence"                # Confirmed by TA (Q&A.txt): video/sequence split
+  active_contact_threshold_mm: 5.0    # Confirmed by TA (Q&A.txt): 2-5 mm 3D mesh distance
+  crop_size: 256                      # Hand-centered RGB crop resolution for HaMeR ViT
+  canonical_right_hand: true          # Flip left-hand crops horizontally (HaMeR convention)
+  augmentation:
+    color_jitter:
+      brightness: 0.2
+      contrast: 0.2
+      saturation: 0.2
+      hue: 0.05
+    gaussian_blur:
+      kernel_size: 5
+      sigma: [0.1, 2.0]
+      p: 0.3
+
+# Switch compute target with `--profile <name>` without changing any code!
+hardware_profiles:
+  local_3070:
+    description: "Local PC — RTX 3070 (8 GB VRAM), 16 GB RAM, Windows"
+    batch_size: 16
+    eval_batch_size: 32
+    grad_accum_steps: 2               # Effective batch size = 32
+    num_workers: 2                    # Safe for 16 GB RAM on Windows
+    pin_memory: true
+    persistent_workers: true
+    precision: "fp16"                 # Mixed precision (AMP)
+
+  colab_t4:
+    description: "Google Colab / Kaggle — T4 / P100 (16 GB VRAM), Linux"
+    batch_size: 32
+    eval_batch_size: 64
+    grad_accum_steps: 1
+    num_workers: 2
+    pin_memory: true
+    persistent_workers: true
+    precision: "fp16"
+
+  cluster_hpc:
+    description: "PoliTO HPC Cluster — V100/A100 (32-80 GB VRAM), Linux/SLURM"
+    batch_size: 64
+    eval_batch_size: 128
+    grad_accum_steps: 1
+    num_workers: 6
+    pin_memory: true
+    persistent_workers: true
+    precision: "bf16"                 # Auto-falls back to fp16 if GPU lacks bf16
+
+  cpu_debug:
+    description: "CPU-only smoke testing (no GPU required)"
+    batch_size: 4
+    eval_batch_size: 4
+    grad_accum_steps: 1
+    num_workers: 0
+    pin_memory: false
+    persistent_workers: false
+    precision: "fp32"
+
+default_profile: "local_3070"
+
+wandb:
+  enabled: true
+  project: "hoi-aml-2026"
+  entity: null                        # Set to your shared W&B team name when ready
+  mode: "online"                      # Use "offline" on HPC compute nodes without internet
