@@ -196,6 +196,7 @@ class DexYCBManoLayer:
         self.fingertip_indices = fingertip_indices or list(DEXYCB_FINGERTIP_VERT_INDICES)
 
         self.layers: Dict[str, torch.nn.Module] = {}
+        self.hand_components: Dict[str, torch.Tensor] = {}
         for side, fname, is_rhand in [
             ("right", "MANO_RIGHT.pkl", True),
             ("left", "MANO_LEFT.pkl", False),
@@ -207,12 +208,18 @@ class DexYCBManoLayer:
                     "and place MANO_RIGHT.pkl and MANO_LEFT.pkl in dataset/mano/."
                 )
             clean_pkl = ensure_chumpy_free_mano_pkl(pkl_path)
+            with clean_pkl.open("rb") as f:
+                clean_data = pickle.load(f)
+            # Load the 45x45 PCA basis explicitly: smplx silently disables `use_pca`
+            # whenever `num_pca_comps == 45`, which breaks DexYCB's 45-PCA `pose_m`!
+            comps = np.asarray(clean_data["hands_components"], dtype=np.float32)[:45]
+            self.hand_components[side] = torch.from_numpy(comps).to(self.device)
+
             layer = smplx.create(
                 model_path=str(clean_pkl),
                 model_type="mano",
                 is_rhand=is_rhand,
-                use_pca=True,
-                num_pca_comps=45,
+                use_pca=False,
                 flat_hand_mean=False,
             ).to(self.device)
             layer.eval()
@@ -257,12 +264,15 @@ class DexYCBManoLayer:
             betas_t = betas_t.unsqueeze(0).expand(batch_size, -1)
 
         global_orient = pose_t[:, :3]
-        hand_pose = pose_t[:, 3:48]
+        hand_pca = pose_t[:, 3:48]
         transl = pose_t[:, 48:51]
+
+        # Explicitly project DexYCB's 45 PCA coefficients to 45 full axis-angle rotations
+        hand_pose_aa = torch.matmul(hand_pca, self.hand_components[side])
 
         out = self.layers[side](
             global_orient=global_orient,
-            hand_pose=hand_pose,
+            hand_pose=hand_pose_aa,
             betas=betas_t,
             transl=transl,
         )

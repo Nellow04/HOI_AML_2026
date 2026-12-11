@@ -10,7 +10,7 @@
 # Then install the remaining dependencies:
 #   pip install -r requirements.txt
 
-numpy>=1.26,<2.0
+numpy>=1.26
 scipy>=1.11
 pyyaml>=6.0
 opencv-python>=4.9

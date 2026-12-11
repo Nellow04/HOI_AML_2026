@@ -148,7 +148,7 @@ def build_valid_frame_index(
 
     rows: List[Dict[str, Any]] = []
     contact_masks_list: List[np.ndarray] = []
-    mano_verified = False
+    mano_verified_sides: set[str] = set()
 
     for seq in tqdm(seq_infos, desc="Scanning sequences"):
         seq_name = seq["seq_name"]
@@ -203,15 +203,16 @@ def build_valid_frame_index(
             pose_batch = np.stack(poses_for_mano, axis=0)
             verts_batch, _ = mano_layer.forward_dexycb_pose(pose_batch, betas, side=mano_side)
 
-            if not mano_verified:
+            if mano_side not in mano_verified_sides:
                 check = mano_layer.verify_against_gt(
                     loaded_frames[0][3], betas, mano_side, loaded_frames[0][1]
                 )
                 print(
-                    f"[MANO GT Sanity Check] mean={check['mean_error_mm']:.3f} mm | "
-                    f"max={check['max_error_mm']:.3f} mm | tips={check['tips_mean_error_mm']:.3f} mm"
+                    f"[MANO GT Sanity Check ({mano_side})] "
+                    f"mean={check['mean_error_mm']:.3f} mm | wrist={check['wrist_error_mm']:.3f} mm | "
+                    f"tips={check['tips_mean_error_mm']:.3f} mm | max={check['max_error_mm']:.3f} mm"
                 )
-                mano_verified = True
+                mano_verified_sides.add(mano_side)
 
             for idx, (frame_id, j3d, j2d, _, pose_y_active, seg) in enumerate(loaded_frames):
                 res = evaluate_frame_validity(
@@ -295,7 +296,16 @@ def main() -> None:
     parser.add_argument("--profile", type=str, default=None)
     parser.add_argument("--output-cache", type=str, default="dataset/cache", help="Folder for parquet + contact maps.")
     parser.add_argument("--splits-only", action="store_true", help="Only write configs/splits/*.json.")
-    parser.add_argument("--fast-kdtree", action="store_true", help="Use surface KDTree instead of exact triangle query.")
+    parser.add_argument(
+        "--fast-kdtree",
+        action="store_true",
+        help="Use dense surface cKDTree distance (now enabled by default for ~2-3 min runtime).",
+    )
+    parser.add_argument(
+        "--exact-surface",
+        action="store_true",
+        help="Use slow exact triangle-surface trimesh queries (takes hours on CPU).",
+    )
     args = parser.parse_args()
 
     cfg = load_config(args.config, profile=args.profile)
@@ -319,7 +329,7 @@ def main() -> None:
         seq_to_split=seq_to_split,
         seq_infos=seq_infos,
         output_cache_dir=Path(args.output_cache),
-        exact_surface=not args.fast_kdtree,
+        exact_surface=bool(args.exact_surface) and not bool(args.fast_kdtree),
     )
 
 

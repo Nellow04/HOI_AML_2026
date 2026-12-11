@@ -35,7 +35,7 @@ class FrameValidityResult:
 class YCBModelCache:
     """Loads and caches canonical 3D YCB triangle meshes, surface point clouds, and proximity queries."""
 
-    def __init__(self, models_dir: Path | str, num_surface_points: int = 2048, seed: int = 42) -> None:
+    def __init__(self, models_dir: Path | str, num_surface_points: int = 4096, seed: int = 42) -> None:
         self.models_dir = Path(models_dir)
         self.num_surface_points = num_surface_points
         self.seed = seed
