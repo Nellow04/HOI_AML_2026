@@ -63,14 +63,25 @@ FINGER_COLORS_RGB: list[tuple[int, int, int]] = [
 
 
 def load_camera_intrinsics(calibration_dir: Path, serial: str, resolution: str = "640x480") -> np.ndarray:
-    """Load the 3x3 camera intrinsics matrix K from DexYCB calibration/intrinsics/."""
+    """Load the 3x3 camera intrinsics matrix K from DexYCB calibration/intrinsics/.
+
+    Handles DexYCB's `!!python/tuple` YAML tag safely via a SafeLoader subclass.
+    """
     import yaml
+
+    class _DexYCBSafeLoader(yaml.SafeLoader):
+        pass
+
+    _DexYCBSafeLoader.add_constructor(
+        "tag:yaml.org,2002:python/tuple",
+        lambda loader, node: tuple(loader.construct_sequence(node)),
+    )
 
     yml_path = calibration_dir / "intrinsics" / f"{serial}_{resolution}.yml"
     if not yml_path.exists():
         raise FileNotFoundError(f"Camera intrinsics file not found: {yml_path}")
     with yml_path.open("r", encoding="utf-8") as f:
-        data = yaml.safe_load(f)
+        data = yaml.load(f, Loader=_DexYCBSafeLoader)
     color = data["color"]
     K = np.array(
         [
