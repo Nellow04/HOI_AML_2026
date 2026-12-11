@@ -58,3 +58,9 @@ __pycache__/
 Thumbs.db
 .env
 *.local.yaml
+
+# Secrets & API keys (NEVER commit to GitHub!)
+Docs/API key*
+*API*key*
+*api_key*
+*.key

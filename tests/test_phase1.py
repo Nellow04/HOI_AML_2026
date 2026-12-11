@@ -208,5 +208,63 @@ class TestS0UnseenSplitLogic(unittest.TestCase):
         self.assertGreaterEqual(len(nb["cells"]), 6)
 
 
+class TestChumpyFreeManoLoader(unittest.TestCase):
+    def test_strips_chumpy_ch_objects_into_pure_numpy(self) -> None:
+        import pickle
+        import tempfile
+        import types
+
+        from utils.mano_utils import ensure_chumpy_free_mano_pkl
+
+        # Create a temporary fake `chumpy.ch.Ch` class just to serialize a realistic MPI MANO pkl
+        fake_pkg = types.ModuleType("chumpy")
+        fake_mod = types.ModuleType("chumpy.ch")
+
+        class FakeCh:
+            def __init__(self, arr: np.ndarray) -> None:
+                self.x = arr
+
+        FakeCh.__module__ = "chumpy.ch"
+        FakeCh.__name__ = "Ch"
+        FakeCh.__qualname__ = "Ch"
+        fake_mod.Ch = FakeCh
+        sys.modules["chumpy"] = fake_pkg
+        sys.modules["chumpy.ch"] = fake_mod
+
+        try:
+            v_tmpl = np.ones((778, 3), dtype=np.float64)
+            shapedirs = np.arange(778 * 3 * 10, dtype=np.float64).reshape(778, 3, 10)
+            payload = {
+                "v_template": FakeCh(v_tmpl),
+                "shapedirs": FakeCh(shapedirs),
+                "f": np.zeros((1538, 3), dtype=np.int32),
+            }
+            with tempfile.TemporaryDirectory() as tmp:
+                src = Path(tmp) / "MANO_RIGHT.pkl"
+                cache = Path(tmp) / "clean"
+                with src.open("wb") as f:
+                    pickle.dump(payload, f)
+
+                # Remove fake `chumpy` from sys.modules so standard pickle.load WOULD fail!
+                del sys.modules["chumpy.ch"]
+                del sys.modules["chumpy"]
+
+                with self.assertRaises(ModuleNotFoundError):
+                    with src.open("rb") as f:
+                        pickle.load(f)
+
+                clean_path = ensure_chumpy_free_mano_pkl(src, cache_dir=cache)
+                with clean_path.open("rb") as f:
+                    loaded = pickle.load(f)
+
+                self.assertIsInstance(loaded["v_template"], np.ndarray)
+                self.assertIsInstance(loaded["shapedirs"], np.ndarray)
+                np.testing.assert_allclose(loaded["v_template"], v_tmpl)
+                np.testing.assert_allclose(loaded["shapedirs"], shapedirs)
+        finally:
+            sys.modules.pop("chumpy.ch", None)
+            sys.modules.pop("chumpy", None)
+
+
 if __name__ == "__main__":
     unittest.main()

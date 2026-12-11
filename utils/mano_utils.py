@@ -1,18 +1,19 @@
 """MANO parametric hand model wrapper aligned with DexYCB's 51D PCA pose format.
 
-Uses `smplx` (compatible with Python 3.10-3.12 without legacy `chumpy` issues)
-and maps the 16 native MANO joints + 5 fingertip vertices into DexYCB's exact
-21-joint OpenPose ordering.
+Uses `smplx` with a built-in zero-dependency chumpy-free unpickler so official MPI
+`MANO_RIGHT.pkl` / `MANO_LEFT.pkl` load cleanly on Python 3.10-3.13 and NumPy 1.26-2.x
+without installing legacy `chumpy`.
 """
 
 from __future__ import annotations
 
+import pickle
+import tempfile
 from pathlib import Path
-from typing import Dict, Tuple
+from typing import Any, Dict, Tuple
 
 import numpy as np
 import torch
-import yaml
 
 # Mapping from smplx native 16 MANO joints (0=wrist, 1-3=index, 4-6=middle,
 # 7-9=pinky, 10-12=ring, 13-15=thumb) + 5 appended fingertip vertices
@@ -38,8 +39,110 @@ SMPLX16_PLUS_5TIPS_TO_DEXYCB21: list[int] = [
 DEXYCB_FINGERTIP_VERT_INDICES: list[int] = [745, 317, 444, 556, 673]
 
 
+# ==============================================================================
+# Zero-Dependency Chumpy-Free Unpickler (Python 3.12 / 3.13 + NumPy 2.x Safe)
+# ==============================================================================
+
+class _ChumpyStub:
+    """Placeholder class capturing legacy `chumpy.*` object state during unpickling."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        self._args = args
+        self._kwargs = kwargs
+
+    def __setstate__(self, state: Any) -> None:
+        if isinstance(state, dict):
+            self.__dict__.update(state)
+        else:
+            self._state = state
+
+
+class _ChumpyFreeUnpickler(pickle.Unpickler):
+    """Unpickler that intercepts missing `chumpy.*` classes without importing `chumpy`."""
+
+    def find_class(self, module: str, name: str) -> Any:
+        if module == "chumpy" or module.startswith("chumpy."):
+            return _ChumpyStub
+        return super().find_class(module, name)
+
+
+def _unwrap_chumpy_obj(obj: Any) -> Any:
+    """Recursively convert `_ChumpyStub` instances into plain NumPy arrays."""
+    if isinstance(obj, _ChumpyStub):
+        state = obj.__dict__
+        # chumpy.ch.Ch stores its raw ndarray in `x` (or `r` / `_x`)
+        for attr in ("x", "r", "_x"):
+            if attr in state:
+                val = _unwrap_chumpy_obj(state[attr])
+                if isinstance(val, np.ndarray):
+                    return np.array(val)
+        # chumpy.reordering.Select stores (`a`, `idxs`)
+        if "a" in state:
+            base = _unwrap_chumpy_obj(state["a"])
+            if isinstance(base, np.ndarray):
+                if "idxs" in state:
+                    idxs = np.asarray(state["idxs"])
+                    return np.array(base.ravel()[idxs])
+                return np.array(base)
+        # Fallback if pickled via __reduce__ positional args
+        for arg in state.get("_args", ()):
+            val = _unwrap_chumpy_obj(arg)
+            if isinstance(val, np.ndarray):
+                return np.array(val)
+        return None
+
+    if isinstance(obj, dict):
+        cleaned: Dict[Any, Any] = {}
+        for k, v in obj.items():
+            key = k.decode("latin1") if isinstance(k, bytes) else k
+            val = _unwrap_chumpy_obj(v)
+            if val is not None:
+                cleaned[key] = val
+        return cleaned
+
+    if isinstance(obj, list):
+        return [_unwrap_chumpy_obj(v) for v in obj]
+
+    if isinstance(obj, tuple):
+        return tuple(_unwrap_chumpy_obj(v) for v in obj)
+
+    return obj
+
+
+def ensure_chumpy_free_mano_pkl(pkl_path: Path | str, cache_dir: Path | str | None = None) -> Path:
+    """Load an MPI MANO `.pkl` without `chumpy` and write a pure-NumPy `.pkl` cache for `smplx`.
+
+    Works across Python 3.10-3.13 and NumPy 1.26-2.x.
+    """
+    src = Path(pkl_path)
+    out_dir = Path(cache_dir) if cache_dir is not None else (Path(tempfile.gettempdir()) / "hoi_mano_clean")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    dst = out_dir / src.name
+
+    # Reuse cached clean file if newer than source
+    if dst.exists() and dst.stat().st_mtime >= src.stat().st_mtime and dst.stat().st_size > 0:
+        return dst
+
+    with src.open("rb") as f:
+        raw_data = _ChumpyFreeUnpickler(f, encoding="latin1").load()
+
+    clean_data = _unwrap_chumpy_obj(raw_data)
+    if not isinstance(clean_data, dict) or "v_template" not in clean_data:
+        raise RuntimeError(f"Unexpected MANO pickle structure in {src}: keys={list(clean_data.keys()) if isinstance(clean_data, dict) else type(clean_data)}")
+
+    with dst.open("wb") as f:
+        pickle.dump(clean_data, f, protocol=pickle.HIGHEST_PROTOCOL)
+    return dst
+
+
+# ==============================================================================
+# DexYCB MANO Layer Wrapper
+# ==============================================================================
+
 def load_subject_betas(calibration_dir: Path, mano_calib_name: str) -> np.ndarray:
     """Load the 10-dimensional calibrated MANO shape vector `betas` for a DexYCB subject."""
+    import yaml
+
     yml_path = calibration_dir / f"mano_{mano_calib_name}" / "mano.yml"
     if not yml_path.exists():
         raise FileNotFoundError(f"MANO calibration file not found: {yml_path}")
@@ -74,8 +177,9 @@ class DexYCBManoLayer:
                     f"Missing {fname} in {self.mano_dir}. Register free at https://mano.is.tue.mpg.de/ "
                     "and place MANO_RIGHT.pkl and MANO_LEFT.pkl in dataset/mano/."
                 )
+            clean_pkl = ensure_chumpy_free_mano_pkl(pkl_path)
             layer = smplx.create(
-                model_path=str(pkl_path),
+                model_path=str(clean_pkl),
                 model_type="mano",
                 is_rhand=is_rhand,
                 use_pca=True,
