@@ -188,3 +188,114 @@ def plot_inspection_sample(
         Path(save_path).parent.mkdir(parents=True, exist_ok=True)
         fig.savefig(save_path, dpi=150, bbox_inches="tight")
     return fig
+
+
+def render_hoi_scene_overlay(
+    image_rgb: np.ndarray,
+    K: np.ndarray,
+    hand_verts_cam: Optional[np.ndarray] = None,
+    hand_faces: Optional[np.ndarray] = None,
+    hand_joints_3d: Optional[np.ndarray] = None,
+    obj_verts_cam: Optional[np.ndarray] = None,
+    obj_faces: Optional[np.ndarray] = None,
+    hand_color_rgb: tuple[int, int, int] = (46, 175, 80),
+    obj_color_rgb: tuple[int, int, int] = (52, 110, 185),
+    alpha: float = 0.65,
+    draw_skeleton: bool = True,
+) -> np.ndarray:
+    """Unified Z-sorted painter's-algorithm overlay of MANO hand + YCB object meshes (Fig. 4).
+
+    Sorting hand and object triangles jointly by depth correctly depicts mutual occlusions
+    and visual interpenetrations without requiring OpenGL / EGL.
+    """
+    tri_3d_parts: list[np.ndarray] = []
+    tri_2d_parts: list[np.ndarray] = []
+    tri_col_parts: list[np.ndarray] = []
+
+    def _append_mesh(verts: np.ndarray, faces: np.ndarray, color_rgb: tuple[int, int, int]) -> None:
+        v = np.asarray(verts, dtype=np.float32)
+        f = np.asarray(faces, dtype=np.int32)
+        t3d = v[f]  # (F, 3, 3)
+        tz = t3d[:, :, 2].mean(axis=1)
+        valid = tz > 0.05
+        if not np.any(valid):
+            return
+        t3d = t3d[valid]
+        pts_2d = project_points_3d_to_2d(v, K)
+        t2d = pts_2d[f[valid]]
+
+        e1 = t3d[:, 1] - t3d[:, 0]
+        e2 = t3d[:, 2] - t3d[:, 0]
+        normals = np.cross(e1, e2)
+        norms = np.linalg.norm(normals, axis=-1, keepdims=True)
+        normals = normals / np.clip(norms, 1e-8, None)
+        light_dir = np.array([0.1, -0.3, -1.0], dtype=np.float32)
+        light_dir /= np.linalg.norm(light_dir)
+        shade = np.clip(0.35 + 0.65 * np.abs(normals @ light_dir), 0.25, 1.0)
+
+        base = np.array(color_rgb, dtype=np.float32).reshape(1, 3)
+        cols = np.clip(base * shade[:, None], 0, 255).astype(np.uint8)
+        tri_3d_parts.append(t3d)
+        tri_2d_parts.append(t2d)
+        tri_col_parts.append(cols)
+
+    if hand_verts_cam is not None and hand_faces is not None:
+        _append_mesh(hand_verts_cam, hand_faces, hand_color_rgb)
+    if obj_verts_cam is not None and obj_faces is not None:
+        _append_mesh(obj_verts_cam, obj_faces, obj_color_rgb)
+
+    if not tri_3d_parts:
+        out = image_rgb.copy()
+    else:
+        all_3d = np.concatenate(tri_3d_parts, axis=0)
+        all_2d = np.concatenate(tri_2d_parts, axis=0)
+        all_col = np.concatenate(tri_col_parts, axis=0)
+        all_z = all_3d[:, :, 2].mean(axis=1)
+        order = np.argsort(-all_z)  # Back-to-front
+
+        mesh_layer = image_rgb.copy()
+        mask = np.zeros(image_rgb.shape[:2], dtype=np.uint8)
+        for idx in order:
+            poly = np.round(all_2d[idx]).astype(np.int32).reshape(-1, 1, 2)
+            col = (int(all_col[idx, 0]), int(all_col[idx, 1]), int(all_col[idx, 2]))
+            cv2.fillConvexPoly(mesh_layer, poly, col, lineType=cv2.LINE_AA)
+            cv2.fillConvexPoly(mask, poly, 1)
+
+        fg = mask > 0
+        blended = image_rgb.astype(np.float32)
+        blended[fg] = (1.0 - alpha) * blended[fg] + alpha * mesh_layer[fg].astype(np.float32)
+        out = np.clip(blended, 0, 255).astype(np.uint8)
+
+    if draw_skeleton and hand_joints_3d is not None:
+        j2d = project_points_3d_to_2d(hand_joints_3d, K)
+        out = draw_hand_skeleton_2d(out, j2d, radius=2, thickness=1)
+    return out
+
+
+def plot_hoi_comparison(
+    image_rgb: np.ndarray,
+    gt_overlay: np.ndarray,
+    pred_overlay: Optional[np.ndarray] = None,
+    title: str = "",
+    pred_subtitle: str = "Predicted Meshes + Pose",
+    save_path: Path | str | None = None,
+) -> plt.Figure:
+    """Create a 2-panel (RGB | GT) or 3-panel (RGB | GT | Pred) Figure 4 qualitative panel."""
+    panels = [("Original RGB", image_rgb), ("Ground Truth Meshes + Pose", gt_overlay)]
+    if pred_overlay is not None:
+        panels.append((pred_subtitle, pred_overlay))
+
+    fig, axes = plt.subplots(1, len(panels), figsize=(5.8 * len(panels), 4.6))
+    for ax, (subtitle, img) in zip(axes, panels):
+        ax.imshow(img)
+        ax.set_title(subtitle, fontsize=10)
+        ax.axis("off")
+
+    if title:
+        fig.suptitle(title, fontsize=10.5)
+    fig.tight_layout()
+    if save_path is not None:
+        Path(save_path).parent.mkdir(parents=True, exist_ok=True)
+        fig.savefig(save_path, dpi=150, bbox_inches="tight")
+    return fig
+
