@@ -216,27 +216,41 @@ class TestChumpyFreeManoLoader(unittest.TestCase):
 
         from utils.mano_utils import ensure_chumpy_free_mano_pkl
 
-        # Create a temporary fake `chumpy.ch.Ch` class just to serialize a realistic MPI MANO pkl
+        # Create temporary fake `chumpy.ch.Ch` and `chumpy.reordering.Select` classes
         fake_pkg = types.ModuleType("chumpy")
         fake_mod = types.ModuleType("chumpy.ch")
+        fake_reord = types.ModuleType("chumpy.reordering")
 
         class FakeCh:
             def __init__(self, arr: np.ndarray) -> None:
                 self.x = arr
 
+        class FakeSelect:
+            def __init__(self, a: object, idxs: np.ndarray, preferred_shape: tuple[int, ...]) -> None:
+                self.a = a
+                self.idxs = idxs
+                self.preferred_shape = preferred_shape
+
         FakeCh.__module__ = "chumpy.ch"
         FakeCh.__name__ = "Ch"
         FakeCh.__qualname__ = "Ch"
+        FakeSelect.__module__ = "chumpy.reordering"
+        FakeSelect.__name__ = "Select"
+        FakeSelect.__qualname__ = "Select"
         fake_mod.Ch = FakeCh
+        fake_reord.Select = FakeSelect
         sys.modules["chumpy"] = fake_pkg
         sys.modules["chumpy.ch"] = fake_mod
+        sys.modules["chumpy.reordering"] = fake_reord
 
         try:
             v_tmpl = np.ones((778, 3), dtype=np.float64)
-            shapedirs = np.arange(778 * 3 * 10, dtype=np.float64).reshape(778, 3, 10)
+            shapedirs_full = np.arange(778 * 3 * 12, dtype=np.float64).reshape(778, 3, 12)
+            expected_shapedirs = shapedirs_full[:, :, :10]
+            flat_idxs = np.arange(shapedirs_full.size).reshape(778, 3, 12)[:, :, :10].ravel()
             payload = {
                 "v_template": FakeCh(v_tmpl),
-                "shapedirs": FakeCh(shapedirs),
+                "shapedirs": FakeSelect(FakeCh(shapedirs_full), flat_idxs, (778, 3, 10)),
                 "f": np.zeros((1538, 3), dtype=np.int32),
             }
             with tempfile.TemporaryDirectory() as tmp:
@@ -246,6 +260,7 @@ class TestChumpyFreeManoLoader(unittest.TestCase):
                     pickle.dump(payload, f)
 
                 # Remove fake `chumpy` from sys.modules so standard pickle.load WOULD fail!
+                del sys.modules["chumpy.reordering"]
                 del sys.modules["chumpy.ch"]
                 del sys.modules["chumpy"]
 
@@ -259,9 +274,11 @@ class TestChumpyFreeManoLoader(unittest.TestCase):
 
                 self.assertIsInstance(loaded["v_template"], np.ndarray)
                 self.assertIsInstance(loaded["shapedirs"], np.ndarray)
+                self.assertEqual(loaded["shapedirs"].shape, (778, 3, 10))
                 np.testing.assert_allclose(loaded["v_template"], v_tmpl)
-                np.testing.assert_allclose(loaded["shapedirs"], shapedirs)
+                np.testing.assert_allclose(loaded["shapedirs"], expected_shapedirs)
         finally:
+            sys.modules.pop("chumpy.reordering", None)
             sys.modules.pop("chumpy.ch", None)
             sys.modules.pop("chumpy", None)
 

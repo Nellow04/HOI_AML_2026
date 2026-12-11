@@ -76,14 +76,22 @@ def _unwrap_chumpy_obj(obj: Any) -> Any:
                 val = _unwrap_chumpy_obj(state[attr])
                 if isinstance(val, np.ndarray):
                     return np.array(val)
-        # chumpy.reordering.Select stores (`a`, `idxs`)
+        # chumpy.reordering.Select / Reshape / Transpose store `a` (+ `idxs`, `preferred_shape`, `axes`)
         if "a" in state:
             base = _unwrap_chumpy_obj(state["a"])
             if isinstance(base, np.ndarray):
-                if "idxs" in state:
+                res = np.array(base)
+                if "idxs" in state and state["idxs"] is not None:
                     idxs = np.asarray(state["idxs"])
-                    return np.array(base.ravel()[idxs])
-                return np.array(base)
+                    res = np.array(res.ravel()[idxs])
+                if "axes" in state and state["axes"] is not None:
+                    res = np.transpose(res, axes=state["axes"])
+                for shape_key in ("preferred_shape", "newshape", "shape"):
+                    target_shape = state.get(shape_key)
+                    if target_shape is not None:
+                        res = res.reshape(tuple(int(d) for d in target_shape))
+                        break
+                return np.array(res)
         # Fallback if pickled via __reduce__ positional args
         for arg in state.get("_args", ()):
             val = _unwrap_chumpy_obj(arg)
@@ -115,20 +123,41 @@ def ensure_chumpy_free_mano_pkl(pkl_path: Path | str, cache_dir: Path | str | No
     Works across Python 3.10-3.13 and NumPy 1.26-2.x.
     """
     src = Path(pkl_path)
-    out_dir = Path(cache_dir) if cache_dir is not None else (Path(tempfile.gettempdir()) / "hoi_mano_clean")
+    out_dir = Path(cache_dir) if cache_dir is not None else (Path(tempfile.gettempdir()) / "hoi_mano_clean_v2")
     out_dir.mkdir(parents=True, exist_ok=True)
     dst = out_dir / src.name
 
-    # Reuse cached clean file if newer than source
+    # Reuse cached clean file only if newer than source AND passes shape validation
     if dst.exists() and dst.stat().st_mtime >= src.stat().st_mtime and dst.stat().st_size > 0:
-        return dst
+        try:
+            with dst.open("rb") as f:
+                cached = pickle.load(f)
+            if (
+                isinstance(cached, dict)
+                and isinstance(cached.get("v_template"), np.ndarray)
+                and cached["v_template"].ndim == 2
+                and isinstance(cached.get("shapedirs"), np.ndarray)
+                and cached["shapedirs"].ndim == 3
+            ):
+                return dst
+        except Exception:
+            pass
 
     with src.open("rb") as f:
         raw_data = _ChumpyFreeUnpickler(f, encoding="latin1").load()
 
     clean_data = _unwrap_chumpy_obj(raw_data)
-    if not isinstance(clean_data, dict) or "v_template" not in clean_data:
-        raise RuntimeError(f"Unexpected MANO pickle structure in {src}: keys={list(clean_data.keys()) if isinstance(clean_data, dict) else type(clean_data)}")
+    if (
+        not isinstance(clean_data, dict)
+        or "v_template" not in clean_data
+        or "shapedirs" not in clean_data
+        or np.asarray(clean_data["shapedirs"]).ndim != 3
+    ):
+        raise RuntimeError(
+            f"Unexpected MANO pickle structure in {src}: "
+            f"v_template={getattr(clean_data.get('v_template'), 'shape', None) if isinstance(clean_data, dict) else None}, "
+            f"shapedirs={getattr(clean_data.get('shapedirs'), 'shape', None) if isinstance(clean_data, dict) else None}"
+        )
 
     with dst.open("wb") as f:
         pickle.dump(clean_data, f, protocol=pickle.HIGHEST_PROTOCOL)
