@@ -281,10 +281,10 @@ Only **two lightweight sync gates** exist across the entire project — and neit
      - Run `notebooks/colab_runner.ipynb` Cells 1–5 on Colab T4: verify `check_env.py`, confirm MANO GT reconstruction error `< 1 mm`, generate `valid_frames.parquet` + `contact_maps.npz` + `dexycb_s01_valid_crops.tar`.
      - Commit the generated `configs/splits/{train,val,test}_seqs.json` & `split_summary.json` to `dev` so the whole team locks onto the exact same `s0`-unseen 80/10/10 split.
      - Run `scripts/inspect_dataset.py` to generate **Figure 2** and dataset filtering/visibility/contact distribution plots.
-  2. **Wave 2:**
-     - Create `scripts/render_qualitative.py` using `utils/visualization.py` to overlay predicted MANO mesh (778 verts) + transformed YCB mesh (`alpha=0.65`) + 2D projected joints next to Ground Truth (**Figure 4**).
-     - Inspect early MVP predictions from Alessio to spot systematic failure modes (depth bias, left-hand flip bugs, severe occlusions, interpenetration).
-     - Optionally implement `scripts/cache_vit_features.py` if Alessio needs faster head/loss ablations.
+  2. **Wave 2 *(Tooling READY & VERIFIED on Colab T4)*:**
+     - [x] `scripts/render_qualitative.py` + Z-sorted `render_hoi_scene_overlay` (`alpha=0.65`) implemented and verified on Validation GT (`--mode gt-verify`).
+     - [x] `scripts/cache_vit_features.py` implemented (ready to run as soon as Francesco lands `models/hamer_wrapper.py`).
+     - [ ] Inspect early MVP predictions from Alessio (`--mode compare`) to spot systematic failure modes (depth bias, left-hand flip bugs, severe occlusions, interpenetration).
   3. **Wave 3 & Report:**
      - Render final **Figure 4** comparisons (both best predictions and failure cases) from `hoi_best.pth`.
      - Run a fresh-runtime Colab reproducibility test and write **Report Section 2 (Dataset & Preprocessing)** + **Qualitative Results**.

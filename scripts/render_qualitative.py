@@ -162,9 +162,9 @@ def main() -> None:
         sub = df[df["split"] == args.split]
         # Sample across distinct YCB objects for broad visual inspection
         picks = (
-            sub.groupby("active_ycb_id", group_keys=False)
-            .apply(lambda g: g.sample(n=1, random_state=args.seed))
-            .sample(n=min(args.num_samples, sub["active_ycb_id"].nunique()), random_state=args.seed)
+            sub.sample(frac=1.0, random_state=args.seed)
+            .drop_duplicates(subset=["active_ycb_id"])
+            .head(args.num_samples)
         )
         for idx, (_, row) in enumerate(picks.iterrows()):
             rgb, K = _load_rgb_and_intrinsics(row, dexycb_dir, calib_dir, crops_dir)

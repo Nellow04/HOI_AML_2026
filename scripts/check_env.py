@@ -105,11 +105,16 @@ def check_assets(profile: str | None) -> None:
         size_gb = raw_tar.stat().st_size / (1024**3)
         print(f"  [INFO]    Found raw archive: Docs/dataset/20200709-subject-01.tar.gz ({size_gb:.2f} GB)")
 
+    crops_env = os.environ.get("DEXYCB_CROPS_DIR")
+    crops_ok = bool(crops_env and (Path(crops_env) / "valid_frames.parquet").exists())
+    if crops_ok:
+        print(f"  [OK]      Compact crops pack staged: {crops_env}")
+
     subject_dir: Path = paths["subject_dir"]
     if subject_dir.exists():
         seqs = [p for p in subject_dir.iterdir() if p.is_dir()]
         print(f"  [OK]      DexYCB Subject-01 extracted: {subject_dir} ({len(seqs)} sequences)")
-    else:
+    elif not crops_ok:
         print(f"  [MISSING] DexYCB Subject-01 not extracted yet: {subject_dir}")
 
     calib_dir: Path = paths["calibration_dir"]
