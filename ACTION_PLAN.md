@@ -147,42 +147,34 @@ Running everything smoothly on Google Colab across 4 teammates requires 4 engine
 
 ## 4. Phase-by-Phase Roadmap (Phases 0 → 5)
 
-### PHASE 0 — Repo Setup, Shared Drive & Colab Runner *(ALMOST DONE)*
+### PHASE 0 — Repo Setup, Shared Drive & Colab Runner *(COMPLETE — Ready for Wave 2!)*
 
-- [x] **0.1 `.gitignore` created** (`Docs/dataset/`, `dataset/`, `checkpoints/`, `*.tar.gz`, `*.pth` safely excluded).
+- [x] **0.1 `.gitignore` created** (`Docs/dataset/`, `dataset/`, `checkpoints/`, `*.tar.gz`, `*.pth`, API keys safely excluded).
 - [x] **0.2 Lab 3 repository skeleton & Colab-first configs created** (`configs/base.yaml`, `utils/config.py`, `utils/seed.py`, `scripts/check_env.py`, `train.py`, `eval.py`, `requirements.txt`, `README.md`).
-- [ ] **0.3 Create shared Google Drive folder (`HOI_AML_2026/`)** shared with all 4 teammates and upload/place:
-  - `20200709-subject-01.tar.gz` (already downloaded!)
-  - `calibration.tar.gz` and `models.tar.gz` from [dex-ycb.github.io](https://dex-ycb.github.io/)
-  - `MANO_RIGHT.pkl` and `MANO_LEFT.pkl` from [mano.is.tue.mpg.de](https://mano.is.tue.mpg.de/) (free PoliTO academic registration)
-  - Pretrained HaMeR weights from [github.com/geopavlakos/hamer](https://github.com/geopavlakos/hamer)
-- [x] **0.4 Create `notebooks/colab_runner.ipynb`** (mounts Drive, clones/pulls `dev`, installs `requirements.txt`, stages data to `/content/data/`, runs `python scripts/check_env.py --profile colab_t4`) *(DONE)*.
-- [ ] **0.5 Create shared Weights & Biases team project (`hoi-aml-2026`)** and set `entity` in `configs/base.yaml`.
+- [x] **0.3 Shared Google Drive folder (`HOI_AML_2026/`) created & populated** (`20200709-subject-01.tar.gz`, `calibration.tar.gz`, `models.tar.gz`, `MANO_RIGHT.pkl`, `MANO_LEFT.pkl`; HaMeR checkpoint to be added in Wave 2 for Part 2).
+- [x] **0.4 `notebooks/colab_runner.ipynb` created & verified on Colab T4** (now defaults to `USE_COMPACT_CROPS = True` for ~20s session startup!).
+- [x] **0.5 Shared Weights & Biases project (`hoi-aml-2026`) created.**
 - [ ] **0.6 Bring remaining open questions (`Docs/TA_QUESTIONS.md`)** to Wednesday's TA meeting / Discord.
 
 ---
 
-### PHASE 1 — Data Inspection, Active Object, Anti-Leakage Split & Metrics *(Mandatory Part 1)*
+### PHASE 1 — Data Inspection, Active Object, Anti-Leakage Split & Metrics *(COMPLETE — GATE 1 OPEN!)*
 
-- [ ] **1.1 GT MANO Verification (`utils/mano_utils.py`):** reconstruct 778 vertices & 21 joints from `pose_m` (51D PCA) + `betas` (`calibration/mano_*/mano.yml`) and verify < 1 mm match against `joint_3d` in `labels_*.npz`.
-- [ ] **1.2 Valid-Frame Filtering (`data/active_object.py`):**
-  For every frame in all 100 scenes × 8 cameras, compute and record:
-  1. `hand_present`: `joint_3d != -1`
-  2. `active_contact`: minimum 3D Euclidean point-to-surface distance between the 778 hand vertices and the transformed active object mesh (`ycb_ids[ycb_grasp_ind]`) $\le 5.0$ mm (also save the **778-vertex binary contact mask** for Part 4 `ContactNet`!).
-  3. `in_frame_visibility`: count of 2D hand joints inside `[0, 640) × [0, 480)` $\ge 1$ (log full distribution of visible joint counts `1..21` to verify edge cases and document in the report!).
-- [ ] **1.3 HaMeR-Unseen 80 / 10 / 10 Split (`scripts/prepare_splits.py`):**
-  - Cross-check the exact 20 Subject-01 scenes excluded from DexYCB's official `s0_train` split (the 5th trial of each of the 20 objects, **unseen by pretrained HaMeR**).
-  - Assign:
-    - **80 `s0`-seen scenes → Train (80%)** (all 20 objects, 4 scenes each).
-    - **10 `s0`-unseen scenes → Validation (10%)** and **10 `s0`-unseen scenes → Test (10%)**, balanced by object shape/symmetry/difficulty and `mano_sides` (left/right).
-  - Save deterministic manifests in `configs/splits/` and **commit them to Git**.
-- [ ] **1.4 Compact Colab Packager (`scripts/pack_colab_crops.py`):**
-  - Pre-compute hand-centered crops (with extra margin to allow online `RandomCropBBoxJitter` during training!) + metadata table (`valid_frames.parquet`) + `contact_maps.npz` into a compact archive (~1–2 GB) uploaded once to shared Google Drive -> makes every subsequent Colab session boot in < 1 minute!
-- [ ] **1.5 `DexYCBHOIDataset` & Extended Pose-Safe Augmentations (`data/dexycb_dataset.py`, `data/transforms.py`):**
-  - Canonical right-hand horizontal flip for left hands (with matching 3D un-flip at evaluation).
-  - Training-only extended augmentations: `ColorJitter`, `GaussianBlur`, `GaussianNoise`, `RandomAdjustSharpness`, `RandomGrayscale`, `RandomErasing` (occlusion simulation), and `RandomCropBBoxJitter` (updates bbox `(cx, cy, scale)` metadata cleanly).
-- [ ] **1.6 Inspection Plots (`scripts/inspect_dataset.py`):** generate **Figure 2**-style visualizations (RGB, Depth mm, 2D/3D hand joints, projected 3D object axes via camera intrinsics) + summary tables of frame filtering stats.
-- [ ] **1.7 Unit-Tested Metrics Suite (`utils/metrics.py`):** all 10 metrics in mm (`MPVPE`, `RRV`, `PAV`, `AUCV`, `MPJPE`, `RRJ`, `PAJ`, `AUCJ`, `ADD`, `PD`) + `Precision`, `Recall`, `F1-Score`, `IoU`.
+- [x] **1.1 GT MANO Verification (`utils/mano_utils.py`):** chumpy-free Python 3.13 loader + explicit 45-PCA expansion verified against DexYCB `joint_3d`: **right hand = `0.000 mm` mean/max error**, **left hand = `0.235 mm` mean (`0.000 mm` wrist)**.
+- [x] **1.2 Valid-Frame Filtering (`data/active_object.py`):** executed across all 100 scenes × 8 cameras (3 min 50 s on Colab T4 via dense `cKDTree`):
+  - **Total frames scanned:** `58,160`
+  - **Hand present (`joint_3d != -1`):** `55,424` (`95.3%`)
+  - **In-frame visible (`>= 1` joint in `640×480`):** `53,849` (`92.6%`)
+  - **Active contact (`<= 5.0 mm`):** **`37,781`** (`65.0%`) — `valid_frames.parquet` & `contact_maps.npz` saved to shared Drive!
+  - **Mean contact vertex ratio (for Part 4 `ContactNet`):** **`10.55%`** (~1:8.5 class imbalance).
+- [x] **1.3 HaMeR-Unseen 80 / 10 / 10 Split (`configs/splits/*.json` committed):**
+  - **Train:** `80` `s0`-seen scenes (`40R / 40L`, all `20` YCB objects, trials `0..3`) → **`30,479` valid frames (`80.7%`)**
+  - **Val:** `10` `s0`-unseen scenes (`5R / 5L`, `2` symmetric objects, trial `4`) → **`3,750` valid frames (`9.9%`)**
+  - **Test:** `10` `s0`-unseen scenes (`5R / 5L`, `2` symmetric objects, trial `4`) → **`3,552` valid frames (`9.4%`)**
+- [x] **1.4 Compact Colab Packager (`scripts/pack_colab_crops.py`):** built **`dexycb_s01_valid_crops.tar` (`1.18 GB`, 37,781 frames)** on shared Google Drive (12× smaller than raw DexYCB!).
+- [x] **1.5 `DexYCBHOIDataset` & Extended Pose-Safe Augmentations (`data/dexycb_dataset.py`, `data/transforms.py`):** implemented & ready for Wave 2.
+- [x] **1.6 Inspection Plots (`scripts/inspect_dataset.py`):** **Figure 2** samples + distribution charts saved in `MyDrive/HOI_AML_2026/figures/phase1/`.
+- [x] **1.7 Unit-Tested Metrics Suite (`utils/metrics.py`, `tests/test_phase1.py`):** 9/9 unit tests passing.
 
 ---
 
@@ -246,9 +238,9 @@ We work **in parallel across 4 dedicated tracks** so nobody sits idle waiting fo
 
 Only **two lightweight sync gates** exist across the entire project — and neither blocks writing or unit-testing code:
 
-- **Gate 1 — Preprocessed Dataset & Splits Ready (End of Wave 1):**  
-  `configs/splits/*.json` committed to Git + `valid_frames.parquet`, `contact_maps.npz`, and `dexycb_s01_valid_crops.tar` uploaded to shared Google Drive (`MyDrive/HOI_AML_2026/preprocessed/`), with MANO GT reconstruction verified (`< 1 mm`).  
-  *Unlocks real GPU training & evaluation for Parts 2, 3, and 4 on identical splits.*
+- **Gate 1 — Preprocessed Dataset & Splits Ready *(OPEN — COMPLETED BY NELLO!)*:**  
+  `configs/splits/*.json` committed to Git + `valid_frames.parquet`, `contact_maps.npz`, and `dexycb_s01_valid_crops.tar` (`1.18 GB`, `37,781` valid active-contact frames) ready on shared Google Drive (`MyDrive/HOI_AML_2026/preprocessed/`), with MANO GT verified (`0.000 mm` right / `0.235 mm` left).  
+  *Real GPU training & evaluation for Parts 2, 3, and 4 are now UNLOCKED!*
 - **Gate 2 — Final `HOINet` Checkpoint (`hoi_best.pth`) Ready (End of Wave 2):**  
   Best Part 3 model beating the Baseline on Validation saved to shared Google Drive.  
   *Unlocks the final 10-minute training run of `ContactNet` for official Table 3 numbers (all `ContactNet` code and ablations are already built and tested earlier on the MVP HOI checkpoint!).*

@@ -1,0 +1,773 @@
+{
+  "strategy": "hamer_s0_unseen",
+  "train": {
+    "num_sequences": 80,
+    "right_hand": 40,
+    "left_hand": 40,
+    "symmetric_objects": 16,
+    "unique_objects": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      20,
+      21
+    ],
+    "sequences": [
+      {
+        "seq_name": "20200709_141754",
+        "active_ycb_id": 1,
+        "active_ycb_name": "002_master_chef_can",
+        "mano_side": "right",
+        "trial_idx": 0
+      },
+      {
+        "seq_name": "20200709_141841",
+        "active_ycb_id": 1,
+        "active_ycb_name": "002_master_chef_can",
+        "mano_side": "right",
+        "trial_idx": 1
+      },
+      {
+        "seq_name": "20200709_141931",
+        "active_ycb_id": 1,
+        "active_ycb_name": "002_master_chef_can",
+        "mano_side": "left",
+        "trial_idx": 2
+      },
+      {
+        "seq_name": "20200709_142022",
+        "active_ycb_id": 1,
+        "active_ycb_name": "002_master_chef_can",
+        "mano_side": "left",
+        "trial_idx": 3
+      },
+      {
+        "seq_name": "20200709_142211",
+        "active_ycb_id": 2,
+        "active_ycb_name": "003_cracker_box",
+        "mano_side": "right",
+        "trial_idx": 0
+      },
+      {
+        "seq_name": "20200709_142240",
+        "active_ycb_id": 2,
+        "active_ycb_name": "003_cracker_box",
+        "mano_side": "right",
+        "trial_idx": 1
+      },
+      {
+        "seq_name": "20200709_142321",
+        "active_ycb_id": 2,
+        "active_ycb_name": "003_cracker_box",
+        "mano_side": "left",
+        "trial_idx": 2
+      },
+      {
+        "seq_name": "20200709_142408",
+        "active_ycb_id": 2,
+        "active_ycb_name": "003_cracker_box",
+        "mano_side": "left",
+        "trial_idx": 3
+      },
+      {
+        "seq_name": "20200709_142517",
+        "active_ycb_id": 3,
+        "active_ycb_name": "004_sugar_box",
+        "mano_side": "right",
+        "trial_idx": 0
+      },
+      {
+        "seq_name": "20200709_142553",
+        "active_ycb_id": 3,
+        "active_ycb_name": "004_sugar_box",
+        "mano_side": "right",
+        "trial_idx": 1
+      },
+      {
+        "seq_name": "20200709_142642",
+        "active_ycb_id": 3,
+        "active_ycb_name": "004_sugar_box",
+        "mano_side": "left",
+        "trial_idx": 2
+      },
+      {
+        "seq_name": "20200709_142724",
+        "active_ycb_id": 3,
+        "active_ycb_name": "004_sugar_box",
+        "mano_side": "left",
+        "trial_idx": 3
+      },
+      {
+        "seq_name": "20200709_142853",
+        "active_ycb_id": 4,
+        "active_ycb_name": "005_tomato_soup_can",
+        "mano_side": "right",
+        "trial_idx": 0
+      },
+      {
+        "seq_name": "20200709_142926",
+        "active_ycb_id": 4,
+        "active_ycb_name": "005_tomato_soup_can",
+        "mano_side": "right",
+        "trial_idx": 1
+      },
+      {
+        "seq_name": "20200709_143008",
+        "active_ycb_id": 4,
+        "active_ycb_name": "005_tomato_soup_can",
+        "mano_side": "left",
+        "trial_idx": 2
+      },
+      {
+        "seq_name": "20200709_143047",
+        "active_ycb_id": 4,
+        "active_ycb_name": "005_tomato_soup_can",
+        "mano_side": "left",
+        "trial_idx": 3
+      },
+      {
+        "seq_name": "20200709_143211",
+        "active_ycb_id": 5,
+        "active_ycb_name": "006_mustard_bottle",
+        "mano_side": "right",
+        "trial_idx": 0
+      },
+      {
+        "seq_name": "20200709_143257",
+        "active_ycb_id": 5,
+        "active_ycb_name": "006_mustard_bottle",
+        "mano_side": "right",
+        "trial_idx": 1
+      },
+      {
+        "seq_name": "20200709_143340",
+        "active_ycb_id": 5,
+        "active_ycb_name": "006_mustard_bottle",
+        "mano_side": "left",
+        "trial_idx": 2
+      },
+      {
+        "seq_name": "20200709_143428",
+        "active_ycb_id": 5,
+        "active_ycb_name": "006_mustard_bottle",
+        "mano_side": "left",
+        "trial_idx": 3
+      },
+      {
+        "seq_name": "20200709_143626",
+        "active_ycb_id": 6,
+        "active_ycb_name": "007_tuna_fish_can",
+        "mano_side": "right",
+        "trial_idx": 0
+      },
+      {
+        "seq_name": "20200709_143703",
+        "active_ycb_id": 6,
+        "active_ycb_name": "007_tuna_fish_can",
+        "mano_side": "right",
+        "trial_idx": 1
+      },
+      {
+        "seq_name": "20200709_143747",
+        "active_ycb_id": 6,
+        "active_ycb_name": "007_tuna_fish_can",
+        "mano_side": "left",
+        "trial_idx": 2
+      },
+      {
+        "seq_name": "20200709_143826",
+        "active_ycb_id": 6,
+        "active_ycb_name": "007_tuna_fish_can",
+        "mano_side": "left",
+        "trial_idx": 3
+      },
+      {
+        "seq_name": "20200709_143957",
+        "active_ycb_id": 7,
+        "active_ycb_name": "008_pudding_box",
+        "mano_side": "right",
+        "trial_idx": 0
+      },
+      {
+        "seq_name": "20200709_144056",
+        "active_ycb_id": 7,
+        "active_ycb_name": "008_pudding_box",
+        "mano_side": "right",
+        "trial_idx": 1
+      },
+      {
+        "seq_name": "20200709_144137",
+        "active_ycb_id": 7,
+        "active_ycb_name": "008_pudding_box",
+        "mano_side": "left",
+        "trial_idx": 2
+      },
+      {
+        "seq_name": "20200709_144202",
+        "active_ycb_id": 7,
+        "active_ycb_name": "008_pudding_box",
+        "mano_side": "left",
+        "trial_idx": 3
+      },
+      {
+        "seq_name": "20200709_144357",
+        "active_ycb_id": 8,
+        "active_ycb_name": "009_gelatin_box",
+        "mano_side": "right",
+        "trial_idx": 0
+      },
+      {
+        "seq_name": "20200709_144429",
+        "active_ycb_id": 8,
+        "active_ycb_name": "009_gelatin_box",
+        "mano_side": "right",
+        "trial_idx": 1
+      },
+      {
+        "seq_name": "20200709_144608",
+        "active_ycb_id": 8,
+        "active_ycb_name": "009_gelatin_box",
+        "mano_side": "left",
+        "trial_idx": 2
+      },
+      {
+        "seq_name": "20200709_144658",
+        "active_ycb_id": 8,
+        "active_ycb_name": "009_gelatin_box",
+        "mano_side": "left",
+        "trial_idx": 3
+      },
+      {
+        "seq_name": "20200709_144814",
+        "active_ycb_id": 9,
+        "active_ycb_name": "010_potted_meat_can",
+        "mano_side": "right",
+        "trial_idx": 0
+      },
+      {
+        "seq_name": "20200709_144854",
+        "active_ycb_id": 9,
+        "active_ycb_name": "010_potted_meat_can",
+        "mano_side": "right",
+        "trial_idx": 1
+      },
+      {
+        "seq_name": "20200709_144929",
+        "active_ycb_id": 9,
+        "active_ycb_name": "010_potted_meat_can",
+        "mano_side": "left",
+        "trial_idx": 2
+      },
+      {
+        "seq_name": "20200709_145038",
+        "active_ycb_id": 9,
+        "active_ycb_name": "010_potted_meat_can",
+        "mano_side": "left",
+        "trial_idx": 3
+      },
+      {
+        "seq_name": "20200709_145401",
+        "active_ycb_id": 10,
+        "active_ycb_name": "011_banana",
+        "mano_side": "right",
+        "trial_idx": 0
+      },
+      {
+        "seq_name": "20200709_145446",
+        "active_ycb_id": 10,
+        "active_ycb_name": "011_banana",
+        "mano_side": "right",
+        "trial_idx": 1
+      },
+      {
+        "seq_name": "20200709_145544",
+        "active_ycb_id": 10,
+        "active_ycb_name": "011_banana",
+        "mano_side": "left",
+        "trial_idx": 2
+      },
+      {
+        "seq_name": "20200709_145656",
+        "active_ycb_id": 10,
+        "active_ycb_name": "011_banana",
+        "mano_side": "left",
+        "trial_idx": 3
+      },
+      {
+        "seq_name": "20200709_145837",
+        "active_ycb_id": 11,
+        "active_ycb_name": "019_pitcher_base",
+        "mano_side": "right",
+        "trial_idx": 0
+      },
+      {
+        "seq_name": "20200709_145915",
+        "active_ycb_id": 11,
+        "active_ycb_name": "019_pitcher_base",
+        "mano_side": "right",
+        "trial_idx": 1
+      },
+      {
+        "seq_name": "20200709_145959",
+        "active_ycb_id": 11,
+        "active_ycb_name": "019_pitcher_base",
+        "mano_side": "left",
+        "trial_idx": 2
+      },
+      {
+        "seq_name": "20200709_150052",
+        "active_ycb_id": 11,
+        "active_ycb_name": "019_pitcher_base",
+        "mano_side": "left",
+        "trial_idx": 3
+      },
+      {
+        "seq_name": "20200709_150243",
+        "active_ycb_id": 12,
+        "active_ycb_name": "021_bleach_cleanser",
+        "mano_side": "right",
+        "trial_idx": 0
+      },
+      {
+        "seq_name": "20200709_150326",
+        "active_ycb_id": 12,
+        "active_ycb_name": "021_bleach_cleanser",
+        "mano_side": "right",
+        "trial_idx": 1
+      },
+      {
+        "seq_name": "20200709_150413",
+        "active_ycb_id": 12,
+        "active_ycb_name": "021_bleach_cleanser",
+        "mano_side": "left",
+        "trial_idx": 2
+      },
+      {
+        "seq_name": "20200709_150449",
+        "active_ycb_id": 12,
+        "active_ycb_name": "021_bleach_cleanser",
+        "mano_side": "left",
+        "trial_idx": 3
+      },
+      {
+        "seq_name": "20200709_150613",
+        "active_ycb_id": 13,
+        "active_ycb_name": "024_bowl",
+        "mano_side": "right",
+        "trial_idx": 0
+      },
+      {
+        "seq_name": "20200709_150654",
+        "active_ycb_id": 13,
+        "active_ycb_name": "024_bowl",
+        "mano_side": "right",
+        "trial_idx": 1
+      },
+      {
+        "seq_name": "20200709_150735",
+        "active_ycb_id": 13,
+        "active_ycb_name": "024_bowl",
+        "mano_side": "left",
+        "trial_idx": 2
+      },
+      {
+        "seq_name": "20200709_150830",
+        "active_ycb_id": 13,
+        "active_ycb_name": "024_bowl",
+        "mano_side": "left",
+        "trial_idx": 3
+      },
+      {
+        "seq_name": "20200709_150949",
+        "active_ycb_id": 14,
+        "active_ycb_name": "025_mug",
+        "mano_side": "right",
+        "trial_idx": 0
+      },
+      {
+        "seq_name": "20200709_151032",
+        "active_ycb_id": 14,
+        "active_ycb_name": "025_mug",
+        "mano_side": "right",
+        "trial_idx": 1
+      },
+      {
+        "seq_name": "20200709_151110",
+        "active_ycb_id": 14,
+        "active_ycb_name": "025_mug",
+        "mano_side": "left",
+        "trial_idx": 2
+      },
+      {
+        "seq_name": "20200709_151148",
+        "active_ycb_id": 14,
+        "active_ycb_name": "025_mug",
+        "mano_side": "left",
+        "trial_idx": 3
+      },
+      {
+        "seq_name": "20200709_151335",
+        "active_ycb_id": 15,
+        "active_ycb_name": "035_power_drill",
+        "mano_side": "right",
+        "trial_idx": 0
+      },
+      {
+        "seq_name": "20200709_151415",
+        "active_ycb_id": 15,
+        "active_ycb_name": "035_power_drill",
+        "mano_side": "right",
+        "trial_idx": 1
+      },
+      {
+        "seq_name": "20200709_151502",
+        "active_ycb_id": 15,
+        "active_ycb_name": "035_power_drill",
+        "mano_side": "left",
+        "trial_idx": 2
+      },
+      {
+        "seq_name": "20200709_151543",
+        "active_ycb_id": 15,
+        "active_ycb_name": "035_power_drill",
+        "mano_side": "left",
+        "trial_idx": 3
+      },
+      {
+        "seq_name": "20200709_151724",
+        "active_ycb_id": 16,
+        "active_ycb_name": "036_wood_block",
+        "mano_side": "right",
+        "trial_idx": 0
+      },
+      {
+        "seq_name": "20200709_151757",
+        "active_ycb_id": 16,
+        "active_ycb_name": "036_wood_block",
+        "mano_side": "right",
+        "trial_idx": 1
+      },
+      {
+        "seq_name": "20200709_151836",
+        "active_ycb_id": 16,
+        "active_ycb_name": "036_wood_block",
+        "mano_side": "left",
+        "trial_idx": 2
+      },
+      {
+        "seq_name": "20200709_151904",
+        "active_ycb_id": 16,
+        "active_ycb_name": "036_wood_block",
+        "mano_side": "left",
+        "trial_idx": 3
+      },
+      {
+        "seq_name": "20200709_152056",
+        "active_ycb_id": 17,
+        "active_ycb_name": "037_scissors",
+        "mano_side": "right",
+        "trial_idx": 0
+      },
+      {
+        "seq_name": "20200709_152143",
+        "active_ycb_id": 17,
+        "active_ycb_name": "037_scissors",
+        "mano_side": "right",
+        "trial_idx": 1
+      },
+      {
+        "seq_name": "20200709_152240",
+        "active_ycb_id": 17,
+        "active_ycb_name": "037_scissors",
+        "mano_side": "left",
+        "trial_idx": 2
+      },
+      {
+        "seq_name": "20200709_152332",
+        "active_ycb_id": 17,
+        "active_ycb_name": "037_scissors",
+        "mano_side": "left",
+        "trial_idx": 3
+      },
+      {
+        "seq_name": "20200709_152506",
+        "active_ycb_id": 18,
+        "active_ycb_name": "040_large_marker",
+        "mano_side": "right",
+        "trial_idx": 0
+      },
+      {
+        "seq_name": "20200709_152541",
+        "active_ycb_id": 18,
+        "active_ycb_name": "040_large_marker",
+        "mano_side": "right",
+        "trial_idx": 1
+      },
+      {
+        "seq_name": "20200709_152624",
+        "active_ycb_id": 18,
+        "active_ycb_name": "040_large_marker",
+        "mano_side": "left",
+        "trial_idx": 2
+      },
+      {
+        "seq_name": "20200709_152716",
+        "active_ycb_id": 18,
+        "active_ycb_name": "040_large_marker",
+        "mano_side": "left",
+        "trial_idx": 3
+      },
+      {
+        "seq_name": "20200709_152843",
+        "active_ycb_id": 20,
+        "active_ycb_name": "052_extra_large_clamp",
+        "mano_side": "right",
+        "trial_idx": 0
+      },
+      {
+        "seq_name": "20200709_152930",
+        "active_ycb_id": 20,
+        "active_ycb_name": "052_extra_large_clamp",
+        "mano_side": "right",
+        "trial_idx": 1
+      },
+      {
+        "seq_name": "20200709_153011",
+        "active_ycb_id": 20,
+        "active_ycb_name": "052_extra_large_clamp",
+        "mano_side": "left",
+        "trial_idx": 2
+      },
+      {
+        "seq_name": "20200709_153103",
+        "active_ycb_id": 20,
+        "active_ycb_name": "052_extra_large_clamp",
+        "mano_side": "left",
+        "trial_idx": 3
+      },
+      {
+        "seq_name": "20200709_153241",
+        "active_ycb_id": 21,
+        "active_ycb_name": "061_foam_brick",
+        "mano_side": "right",
+        "trial_idx": 0
+      },
+      {
+        "seq_name": "20200709_153322",
+        "active_ycb_id": 21,
+        "active_ycb_name": "061_foam_brick",
+        "mano_side": "right",
+        "trial_idx": 1
+      },
+      {
+        "seq_name": "20200709_153420",
+        "active_ycb_id": 21,
+        "active_ycb_name": "061_foam_brick",
+        "mano_side": "left",
+        "trial_idx": 2
+      },
+      {
+        "seq_name": "20200709_153506",
+        "active_ycb_id": 21,
+        "active_ycb_name": "061_foam_brick",
+        "mano_side": "left",
+        "trial_idx": 3
+      }
+    ]
+  },
+  "val": {
+    "num_sequences": 10,
+    "right_hand": 5,
+    "left_hand": 5,
+    "symmetric_objects": 2,
+    "unique_objects": [
+      2,
+      4,
+      7,
+      9,
+      11,
+      12,
+      13,
+      14,
+      15,
+      20
+    ],
+    "sequences": [
+      {
+        "seq_name": "20200709_142446",
+        "active_ycb_id": 2,
+        "active_ycb_name": "003_cracker_box",
+        "mano_side": "left",
+        "trial_idx": 4
+      },
+      {
+        "seq_name": "20200709_143125",
+        "active_ycb_id": 4,
+        "active_ycb_name": "005_tomato_soup_can",
+        "mano_side": "right",
+        "trial_idx": 4
+      },
+      {
+        "seq_name": "20200709_144313",
+        "active_ycb_id": 7,
+        "active_ycb_name": "008_pudding_box",
+        "mano_side": "right",
+        "trial_idx": 4
+      },
+      {
+        "seq_name": "20200709_145132",
+        "active_ycb_id": 9,
+        "active_ycb_name": "010_potted_meat_can",
+        "mano_side": "left",
+        "trial_idx": 4
+      },
+      {
+        "seq_name": "20200709_150144",
+        "active_ycb_id": 11,
+        "active_ycb_name": "019_pitcher_base",
+        "mano_side": "right",
+        "trial_idx": 4
+      },
+      {
+        "seq_name": "20200709_150524",
+        "active_ycb_id": 12,
+        "active_ycb_name": "021_bleach_cleanser",
+        "mano_side": "left",
+        "trial_idx": 4
+      },
+      {
+        "seq_name": "20200709_150906",
+        "active_ycb_id": 13,
+        "active_ycb_name": "024_bowl",
+        "mano_side": "right",
+        "trial_idx": 4
+      },
+      {
+        "seq_name": "20200709_151246",
+        "active_ycb_id": 14,
+        "active_ycb_name": "025_mug",
+        "mano_side": "left",
+        "trial_idx": 4
+      },
+      {
+        "seq_name": "20200709_151632",
+        "active_ycb_id": 15,
+        "active_ycb_name": "035_power_drill",
+        "mano_side": "left",
+        "trial_idx": 4
+      },
+      {
+        "seq_name": "20200709_153148",
+        "active_ycb_id": 20,
+        "active_ycb_name": "052_extra_large_clamp",
+        "mano_side": "right",
+        "trial_idx": 4
+      }
+    ]
+  },
+  "test": {
+    "num_sequences": 10,
+    "right_hand": 5,
+    "left_hand": 5,
+    "symmetric_objects": 2,
+    "unique_objects": [
+      1,
+      3,
+      5,
+      6,
+      8,
+      10,
+      16,
+      17,
+      18,
+      21
+    ],
+    "sequences": [
+      {
+        "seq_name": "20200709_142123",
+        "active_ycb_id": 1,
+        "active_ycb_name": "002_master_chef_can",
+        "mano_side": "right",
+        "trial_idx": 4
+      },
+      {
+        "seq_name": "20200709_142802",
+        "active_ycb_id": 3,
+        "active_ycb_name": "004_sugar_box",
+        "mano_side": "right",
+        "trial_idx": 4
+      },
+      {
+        "seq_name": "20200709_143531",
+        "active_ycb_id": 5,
+        "active_ycb_name": "006_mustard_bottle",
+        "mano_side": "left",
+        "trial_idx": 4
+      },
+      {
+        "seq_name": "20200709_143907",
+        "active_ycb_id": 6,
+        "active_ycb_name": "007_tuna_fish_can",
+        "mano_side": "right",
+        "trial_idx": 4
+      },
+      {
+        "seq_name": "20200709_144735",
+        "active_ycb_id": 8,
+        "active_ycb_name": "009_gelatin_box",
+        "mano_side": "left",
+        "trial_idx": 4
+      },
+      {
+        "seq_name": "20200709_145743",
+        "active_ycb_id": 10,
+        "active_ycb_name": "011_banana",
+        "mano_side": "left",
+        "trial_idx": 4
+      },
+      {
+        "seq_name": "20200709_151948",
+        "active_ycb_id": 16,
+        "active_ycb_name": "036_wood_block",
+        "mano_side": "right",
+        "trial_idx": 4
+      },
+      {
+        "seq_name": "20200709_152420",
+        "active_ycb_id": 17,
+        "active_ycb_name": "037_scissors",
+        "mano_side": "left",
+        "trial_idx": 4
+      },
+      {
+        "seq_name": "20200709_152757",
+        "active_ycb_id": 18,
+        "active_ycb_name": "040_large_marker",
+        "mano_side": "left",
+        "trial_idx": 4
+      },
+      {
+        "seq_name": "20200709_153548",
+        "active_ycb_id": 21,
+        "active_ycb_name": "061_foam_brick",
+        "mano_side": "right",
+        "trial_idx": 4
+      }
+    ]
+  }
+}

@@ -84,8 +84,8 @@ python scripts/check_env.py --profile local_3070
 
 ## Key Dataset & Experimental Rules
 
-- **HaMeR-Unseen 80/10/10 Split:** `20200709-subject-01` has 100 scenes (20 objects × 5 trials). The 80 scenes seen by pretrained HaMeR in DexYCB `s0_train` form **Train (80%)**; the 20 unseen scenes are split into **10 Validation (10%) + 10 Test (10%)**.
-- **Frame Validity Filter:** `joint_3d != -1` **AND** 3D hand-object mesh distance $\le 5.0$ mm **AND** $\ge 1$ 2D hand joint inside `[0, 640) × [0, 480)`.
+- **HaMeR-Unseen 80/10/10 Split (`configs/splits/` — Gate 1 OPEN):** `20200709-subject-01` has 100 scenes (20 objects × 5 trials, 58,160 total frames). The 80 `s0`-seen scenes (`40R/40L`) form **Train (`30,479` valid frames, 80.7%)**; the 20 unseen scenes are split evenly into **Val (`10` scenes, `5R/5L`, `3,750` valid frames, 9.9%)** and **Test (`10` scenes, `5R/5L`, `3,552` valid frames, 9.4%)**.
+- **Frame Validity Filter (`37,781` valid active-contact frames; `10.55%` mean contact vertex ratio):** `joint_3d != -1` **AND** 3D hand-object mesh distance $\le 5.0$ mm **AND** $\ge 1$ 2D hand joint inside `[0, 640) × [0, 480)`. Pre-packed in `MyDrive/HOI_AML_2026/preprocessed/dexycb_s01_valid_crops.tar` (`1.18 GB`).
 - **Extended Pose-Safe Augmentations (Train only):** `ColorJitter`, `GaussianBlur`, `GaussianNoise`, `RandomAdjustSharpness`, `RandomGrayscale`, `RandomErasing`, and `RandomCropBBoxJitter`.
 - **Test Set Hygiene (Lab 4):** Tune strictly on `train` + `val`; run `test` **only once at the end**.
 - **Git Safety (Lab 3):** Never stage or push `.tar.gz`, `.pth`, `.npz`, `.pkl`, or `dataset/` files.
