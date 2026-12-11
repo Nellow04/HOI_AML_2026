@@ -64,7 +64,7 @@ def load_config(
     cfg = _expand_env_value(cfg)
 
     profiles = cfg.get("hardware_profiles", {})
-    selected_profile = profile or os.environ.get("HOI_HW_PROFILE") or cfg.get("default_profile", "local_3070")
+    selected_profile = profile or os.environ.get("HOI_HW_PROFILE") or cfg.get("default_profile", "colab_t4")
     if selected_profile not in profiles:
         available = ", ".join(sorted(profiles.keys()))
         raise ValueError(f"Unknown hardware profile '{selected_profile}'. Available: {available}")

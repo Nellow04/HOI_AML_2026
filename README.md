@@ -2,7 +2,7 @@
 
 Advanced Machine Learning (A.Y. 2026/27 — Politecnico di Torino) team project extending **HaMeR** (*Reconstructing Hands in 3D with Transformers*, Pavlakos et al., CVPR 2024) to 3D **Hand-Object Interaction (HOI)** pose and contact estimation on **DexYCB** (10% subset: `20200709-subject-01`).
 
-- **Full Action Plan & 4-Person Role Split:** [ACTION_PLAN.md](ACTION_PLAN.md)
+- **Finalized Action Plan & 4-Person Role Split:** [ACTION_PLAN.md](ACTION_PLAN.md)
 - **Open Questions for the TA (Stephany Ortuño):** [Docs/TA_QUESTIONS.md](Docs/TA_QUESTIONS.md)
 - **Answered TA Q&A Log:** [Docs/Q&A.txt](Docs/Q&A.txt)
 
@@ -12,66 +12,80 @@ Advanced Machine Learning (A.Y. 2026/27 — Politecnico di Torino) team project 
 
 ```text
 HOI_AML_2026/
-├── configs/            # Hardware-agnostic YAML configs & fixed 80/10/10 splits
-├── data/               # PyTorch Dataset, DataLoader, transforms, Active Object filtering
-├── dataset/            # [GITIGNORED] Local DexYCB data, calibration, YCB meshes, MANO
+├── configs/            # Colab-first YAML configs & deterministic s0-unseen 80/10/10 splits
+├── data/               # PyTorch Dataset, DataLoader, extended augmentations, Active Object filter
+├── dataset/            # [GITIGNORED] Local/Colab extracted data, calibration, YCB meshes, MANO
 ├── checkpoints/        # [GITIGNORED] Pretrained HaMeR & trained model weights (.pth)
 ├── models/             # HaMeR wrapper, HOI multi-head architecture, ContactNet, losses
-├── utils/              # Config loader, seeding, metrics, geometry, MANO, visualization
-├── scripts/            # Environment check, split preparation, inspection scripts
-├── notebooks/          # Inspection & Google Colab launcher notebooks
-├── train.py            # Unified training entrypoint (W&B + AMP + hardware profiles)
+├── utils/              # Config loader, seeding/AMP, metrics, geometry, MANO, visualization
+├── scripts/            # Env check, s0 split generator, Colab crop packager, inspection scripts
+├── notebooks/          # Google Colab runner & data inspection notebooks
+├── train.py            # Unified training entrypoint (--profile colab_t4, --resume, W&B)
 ├── eval.py             # Unified evaluation entrypoint (val / final test)
 └── requirements.txt    # Portable Python dependencies
 ```
 
 ---
 
-## Hardware-Agnostic Setup (PoliTO HPC Cluster / Local PC / Colab)
+## Colab-First Workflow (Lab 3 Standard)
 
-The codebase runs **without modification** across compute targets via hardware profiles in `configs/base.yaml` (`--profile cluster_hpc`, `colab_t4`, `local_3070`, `cpu_debug`) and environment variables for dataset/checkpoint paths.
+All training and evaluation runs are designed for **Google Colab GPU** (`--profile colab_t4` by default, T4 16 GB VRAM), using **GitHub** for code, **Google Drive** for persistent storage (raw archives + checkpoints), **Colab local SSD (`/content/data/`)** for fast I/O, and **Weights & Biases** for shared experiment tracking.
 
-### 1. Python Virtual Environment & PyTorch CUDA
+### 1. Shared Google Drive Layout (NEVER commit assets to Git!)
 
-**Python 3.10** is recommended for full compatibility with HaMeR/MANO inside an isolated virtual environment:
+Place external assets once inside a shared team Google Drive folder (`MyDrive/HOI_AML_2026/`):
 
-```bash
-# Create and activate a virtual environment (or conda/module on HPC Cluster)
-python -m venv .venv
-# Windows PowerShell: .\.venv\Scripts\Activate.ps1
-# Linux / HPC / Colab: source .venv/bin/activate
-
-# 1) Install PyTorch + TorchVision with the CUDA version matching your machine:
-pip install torch torchvision --index-url https://download.pytorch.org/whl/cu124
-
-# 2) Install core project dependencies:
-pip install -r requirements.txt
+```text
+MyDrive/HOI_AML_2026/
+├── raw/
+│   ├── 20200709-subject-01.tar.gz   # Course dataset (~11.6 GB)
+│   ├── calibration.tar.gz           # From https://dex-ycb.github.io/ (intrinsics, extrinsics, betas)
+│   ├── models.tar.gz                # From https://dex-ycb.github.io/ (20 YCB 3D .obj meshes)
+│   ├── mano/                        # MANO_RIGHT.pkl & MANO_LEFT.pkl from https://mano.is.tue.mpg.de/
+│   └── hamer_ckpt/                  # Pretrained HaMeR weights from https://github.com/geopavlakos/hamer
+├── preprocessed/
+│   └── dexycb_s01_valid_crops.tar   # Compact (~1-2 GB) filtered crops archive created in Phase 1
+└── checkpoints/                     # Persistent .pth checkpoints saved every epoch (--resume safe)
 ```
 
-### 2. External Assets (NEVER commit to Git!)
+### 2. Running on Google Colab
 
-Place local assets under `dataset/` and `checkpoints/` (or set `DEXYCB_DIR`, `MANO_DIR`, `HAMER_CKPT_DIR` on HPC Cluster / Colab):
-
-1. **DexYCB Subject-01 (~12 GB):** extract `20200709-subject-01.tar.gz` into `dataset/dexycb/20200709-subject-01/`.
-2. **DexYCB Calibration & YCB Models:** download `calibration.tar.gz` and `models.tar.gz` from [dex-ycb.github.io](https://dex-ycb.github.io/) and extract into `dataset/dexycb/calibration/` and `dataset/dexycb/models/`.
-3. **MANO Hand Models:** register for free (PoliTO academic account) on [mano.is.tue.mpg.de](https://mano.is.tue.mpg.de/) and place `MANO_RIGHT.pkl` and `MANO_LEFT.pkl` into `dataset/mano/`.
-4. **Pretrained HaMeR Checkpoint:** download pretrained weights from [github.com/geopavlakos/hamer](https://github.com/geopavlakos/hamer) into `checkpoints/hamer/`.
-
-### 3. Phase 0 Environment Check
-
-Run the cross-platform check script before developing or training:
+At the start of each Colab GPU session (automated in `notebooks/colab_runner.ipynb`):
 
 ```bash
-python scripts/check_env.py
-# Or with a specific hardware profile:
-python scripts/check_env.py --profile cluster_hpc
+# 1) Clone/pull repo & install dependencies
+git clone -b dev https://github.com/Nellow04/HOI_AML_2026.git
+cd HOI_AML_2026
+pip install -r requirements.txt
+
+# 2) Stage data from Google Drive to fast local Colab SSD (/content/data)
+export DEXYCB_DIR=/content/data/dexycb
+export MANO_DIR=/content/data/mano
+export HAMER_CKPT_DIR=/content/data/hamer_ckpt
+export OUTPUT_DIR=/content/drive/MyDrive/HOI_AML_2026/checkpoints
+
+# 3) Verify environment & assets
+python scripts/check_env.py --profile colab_t4
+```
+
+### 3. Optional Local Setup (Development / Smoke Testing)
+
+```bash
+python -m venv .venv
+# Windows PowerShell: .\.venv\Scripts\Activate.ps1
+# Linux / macOS:      source .venv/bin/activate
+
+pip install torch torchvision --index-url https://download.pytorch.org/whl/cu124
+pip install -r requirements.txt
+python scripts/check_env.py --profile local_3070
 ```
 
 ---
 
-## Team Collaboration Rules (Git & W&B — Lab 3)
+## Key Dataset & Experimental Rules
 
-- **Never push datasets or model weights (`.tar.gz`, `.pth`, `.npz`, `.pkl`):** always run `git status` before committing.
-- **Feature branches:** work on dedicated branches (e.g., `feat/data-pipeline`, `feat/metrics`) and merge into `dev`/`main` via Pull Requests.
-- **Experiment Tracking (W&B):** log all training runs to the shared **Weights & Biases** project (`hoi-aml-2026`). On HPC compute nodes without outbound internet, pass `--wandb-offline` and sync afterward via `wandb sync`.
-- **Test Set Hygiene (Lab 4):** tune hyperparameters and run ablations strictly on `train` + `val`; evaluate on `test` **only once at the end**.
+- **HaMeR-Unseen 80/10/10 Split:** `20200709-subject-01` has 100 scenes (20 objects × 5 trials). The 80 scenes seen by pretrained HaMeR in DexYCB `s0_train` form **Train (80%)**; the 20 unseen scenes are split into **10 Validation (10%) + 10 Test (10%)**.
+- **Frame Validity Filter:** `joint_3d != -1` **AND** 3D hand-object mesh distance $\le 5.0$ mm **AND** $\ge 1$ 2D hand joint inside `[0, 640) × [0, 480)`.
+- **Extended Pose-Safe Augmentations (Train only):** `ColorJitter`, `GaussianBlur`, `GaussianNoise`, `RandomAdjustSharpness`, `RandomGrayscale`, `RandomErasing`, and `RandomCropBBoxJitter`.
+- **Test Set Hygiene (Lab 4):** Tune strictly on `train` + `val`; run `test` **only once at the end**.
+- **Git Safety (Lab 3):** Never stage or push `.tar.gz`, `.pth`, `.npz`, `.pkl`, or `dataset/` files.

@@ -1,10 +1,10 @@
-"""Unified evaluation entrypoint (Lab 3 structure — hardware-agnostic).
+"""Unified evaluation entrypoint (Lab 3 structure — Colab-first, hardware-agnostic).
 
 Remember Lab 4 best practice: tune on `val`, evaluate on `test` only once at the end!
 
 Usage examples:
-    python eval.py --task hamer_pretrained --split val --profile local_3070
-    python eval.py --task hoi --checkpoint checkpoints/hoi_best.pth --split test --profile cluster_hpc
+    python eval.py --task hamer_pretrained --split val --profile colab_t4
+    python eval.py --task hoi --checkpoint checkpoints/hoi_best.pth --split test --profile colab_t4
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ def parse_args() -> argparse.Namespace:
         "--profile",
         type=str,
         default=None,
-        help="Hardware profile (local_3070, colab_t4, cluster_hpc, cpu_debug).",
+        help="Hardware profile (colab_t4 [default], colab_pro, local_3070, cpu_debug).",
     )
     parser.add_argument("--checkpoint", type=str, default=None, help="Path to model checkpoint (.pth).")
     parser.add_argument("--split", type=str, default="val", choices=["val", "test"], help="Dataset split.")

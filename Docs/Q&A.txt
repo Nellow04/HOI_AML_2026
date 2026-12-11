@@ -61,3 +61,42 @@ Good morning, yes take them from the calibration folder of the original dataset 
 gualphanet — 02/12/2026 14:10
 ok thank you
 
+Hi @StephanyChanelo 
+Quick question regarding compute resources for the project. Do we have access to a PoliTO GPU cluster to train the models, and if so, how can our team request access?
+
+If cluster access is not provided for the course, would you recommend using Google Colab / Kaggle?
+
+Thanks in advance!
+Hi @Nello unfortunately we cannot offer access to PoliTo server for the course. I recommend you to try to run everything on Colab 
+Nello — 06/12/2026 16:55
+Ok thank you
+
+Alessio — 09/12/2026 12:36
+Good morning,
+
+We are writing to ask for a clarification about the 80/10/10 dataset split in the HOI project.
+
+While analyzing the DexYCB subset, we found that it contains 100 scenes from subject 01: 20 objects, each recorded in 5 different scenes by 8 cameras. Consecutive frames and the cameras of the same scene are nearly identical, so we were planning to split the data by scene rather than by frame, to avoid nearly identical images ending up in both training and test.
+
+However, with 5 scenes per object, an 80/10/10 split at the scene level gives 10 validation scenes and 10 test scenes: half of the objects would never be tested, and the other half would never appear in validation.
+
+We would therefore like to ask:
+Had you already taken this into account?
+Is it acceptable that some of the objects do not appear in the test set? If so, should we also pay attention to which objects end up in the test set (for example, by balancing shapes and difficulty)?
+
+One last thing we noticed: according to the HaMeR code, the pretrained model was trained on the official DexYCB training split, which includes the first four trials of each object for subject 01. We were wondering whether this should be taken into account when choosing the test scenes.
+
+Thank you very much
+StephanyChanelo — 09/12/2026 13:15
+Hi @Alessio,
+
+I think we had a similar question last week. Yes, the split is by scene to avoid similar images in test set.
+This was already taking in to account on the values reported in the table as baseline. It is okay if some of the objects don't appear on the test set.
+Yes please, some other person already mentioned that in an email, it would be better if you can find a way to select the test set taking into account that.
+Michele — Ieri alle 11:31
+Good morning,
+I was inspecting the crops and i noticed some frames (they're not just a few) that pass "joint_3d != -1" actually project completely outside the 640×480 camera view (giving totally black crops). Should we also filter out from valid_frames, frames where the hand is off-screen (for example requiring at least 1 joint, or the hand center / ≥10 joints, inside [0, 640) × [0, 480))?
+StephanyChanelo — Ieri alle 11:35
+Hi @Michele, I think it is a good idea to apply this filter to check that at least 1 joint is in the frame. But this would decrease the number of valid frames, so try to apply some extra data augmentations methods (more than GaussianBlur and ColorJitter) to compensate.
+Michele — Ieri alle 11:38
+Okay thanks

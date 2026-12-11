@@ -1,12 +1,12 @@
 # ==============================================================================
-# Base Configuration — HOI_AML_2026 (Hardware-Agnostic)
+# Base Configuration — HOI_AML_2026 (Colab-First, Hardware-Agnostic)
 # ==============================================================================
 # Paths can be overridden via environment variables so the exact same repo works
-# seamlessly on local Windows PCs, PoliTO HPC Cluster (Linux/SLURM), and Colab:
-#   DEXYCB_DIR     -> path to extracted DexYCB root (contains subject-01, calibration, models)
+# seamlessly on Google Colab (default), Kaggle, or local machines:
+#   DEXYCB_DIR     -> path to extracted DexYCB root on fast local SSD (e.g., /content/data/dexycb)
 #   MANO_DIR       -> path to folder containing MANO_RIGHT.pkl / MANO_LEFT.pkl
 #   HAMER_CKPT_DIR -> path to pretrained HaMeR checkpoints
-#   OUTPUT_DIR     -> path for trained checkpoints and evaluation artifacts
+#   OUTPUT_DIR     -> persistent checkpoint folder (e.g., /content/drive/MyDrive/HOI_AML_2026/checkpoints)
 
 experiment:
   name: "hoi_aml_2026_base"
@@ -23,39 +23,53 @@ paths:
   output_dir: "${OUTPUT_DIR:-checkpoints}"
 
 dataset:
+  image_width: 640
+  image_height: 480
   split_ratios:
     train: 0.80
     val: 0.10
     test: 0.10
-  split_by: "sequence"                # Confirmed by TA (Q&A.txt): video/sequence split
-  active_contact_threshold_mm: 5.0    # Confirmed by TA (Q&A.txt): 2-5 mm 3D mesh distance
+  split_by: "sequence"                # 100 scenes = 20 objects x 5 trials (TA-approved)
+  split_strategy: "hamer_s0_unseen"   # 80 s0-seen scenes -> Train; 20 s0-unseen -> 10 Val + 10 Test
+  active_contact_threshold_mm: 5.0    # TA-approved: 2-5 mm 3D mesh-to-mesh distance
+  min_visible_joints: 1               # TA-approved: >= 1 2D joint inside [0, 640) x [0, 480)
   crop_size: 256                      # Hand-centered RGB crop resolution for HaMeR ViT
   canonical_right_hand: true          # Flip left-hand crops horizontally (HaMeR convention)
+
+  # Extended pose-safe augmentations applied strictly to the Training split
+  # (compensates for reduced frame count after contact + visibility filtering)
   augmentation:
     color_jitter:
-      brightness: 0.2
-      contrast: 0.2
-      saturation: 0.2
+      brightness: 0.25
+      contrast: 0.25
+      saturation: 0.25
       hue: 0.05
+      p: 0.8
     gaussian_blur:
       kernel_size: 5
       sigma: [0.1, 2.0]
       p: 0.3
+    gaussian_noise:
+      std: 0.02
+      p: 0.3
+    random_grayscale:
+      p: 0.08
+    random_adjust_sharpness:
+      sharpness_factor: 1.5
+      p: 0.25
+    random_erasing:                   # Simulates hand-object mutual occlusions
+      p: 0.35
+      scale: [0.02, 0.15]
+      ratio: [0.3, 3.3]
+    crop_bbox_jitter:                 # Pose-safe in camera space (updates crop bbox metadata)
+      shift_frac: 0.08                # +/- 8% bbox center shift
+      scale_range: [0.90, 1.15]       # Random bbox scale jitter
+      p: 0.7
 
-# Switch compute target with `--profile <name>` without changing any code!
+# Switch compute target with `--profile <name>` without changing any code
 hardware_profiles:
-  local_3070:
-    description: "Local PC — RTX 3070 (8 GB VRAM), 16 GB RAM, Windows"
-    batch_size: 16
-    eval_batch_size: 32
-    grad_accum_steps: 2               # Effective batch size = 32
-    num_workers: 2                    # Safe for 16 GB RAM on Windows
-    pin_memory: true
-    persistent_workers: true
-    precision: "fp16"                 # Mixed precision (AMP)
-
   colab_t4:
-    description: "Google Colab / Kaggle — T4 / P100 (16 GB VRAM), Linux"
+    description: "Google Colab Free / Kaggle — T4 / P100 (16 GB VRAM), Linux (DEFAULT)"
     batch_size: 32
     eval_batch_size: 64
     grad_accum_steps: 1
@@ -64,15 +78,25 @@ hardware_profiles:
     persistent_workers: true
     precision: "fp16"
 
-  cluster_hpc:
-    description: "PoliTO HPC Cluster — V100/A100 (32-80 GB VRAM), Linux/SLURM"
+  colab_pro:
+    description: "Google Colab Pro — L4 (24 GB) / A100 (40-80 GB), Linux"
     batch_size: 64
     eval_batch_size: 128
     grad_accum_steps: 1
-    num_workers: 6
+    num_workers: 4
     pin_memory: true
     persistent_workers: true
     precision: "bf16"                 # Auto-falls back to fp16 if GPU lacks bf16
+
+  local_3070:
+    description: "Optional local PC — RTX 3070 (8 GB VRAM), 16 GB RAM, Windows"
+    batch_size: 16
+    eval_batch_size: 32
+    grad_accum_steps: 2               # Effective batch size = 32
+    num_workers: 2                    # Safe for 16 GB RAM on Windows
+    pin_memory: true
+    persistent_workers: true
+    precision: "fp16"
 
   cpu_debug:
     description: "CPU-only smoke testing (no GPU required)"
@@ -84,10 +108,14 @@ hardware_profiles:
     persistent_workers: false
     precision: "fp32"
 
-default_profile: "local_3070"
+default_profile: "colab_t4"
+
+checkpointing:
+  save_every_epoch: true              # Save last.pth every epoch to Google Drive for disconnect safety
+  keep_best_metric: "val/mpvpe"
 
 wandb:
   enabled: true
   project: "hoi-aml-2026"
   entity: null                        # Set to your shared W&B team name when ready
-  mode: "online"                      # Use "offline" on HPC compute nodes without internet
+  mode: "online"

@@ -1,9 +1,9 @@
-"""Unified training entrypoint (Lab 3 structure — hardware-agnostic).
+"""Unified training entrypoint (Lab 3 structure — Colab-first, hardware-agnostic).
 
 Usage examples:
-    python train.py --task hoi --config configs/base.yaml --profile local_3070
-    python train.py --task hoi --config configs/base.yaml --profile cluster_hpc --wandb-offline
-    python train.py --task contact --config configs/base.yaml --profile colab_t4
+    python train.py --task hoi --config configs/base.yaml --profile colab_t4
+    python train.py --task hoi --profile colab_t4 --resume /content/drive/MyDrive/HOI_AML_2026/checkpoints/hoi_last.pth
+    python train.py --task contact --profile colab_t4
 """
 
 from __future__ import annotations
@@ -25,11 +25,17 @@ def parse_args() -> argparse.Namespace:
         "--profile",
         type=str,
         default=None,
-        help="Hardware profile (local_3070, colab_t4, cluster_hpc, cpu_debug).",
+        help="Hardware profile (colab_t4 [default], colab_pro, local_3070, cpu_debug).",
+    )
+    parser.add_argument(
+        "--resume",
+        type=str,
+        default=None,
+        help="Path to checkpoint (.pth) to resume training after a Colab disconnect.",
     )
     parser.add_argument("--run-name", type=str, default=None, help="Optional W&B run name.")
     parser.add_argument("--no-wandb", action="store_true", help="Disable Weights & Biases logging.")
-    parser.add_argument("--wandb-offline", action="store_true", help="Run W&B in offline mode (for HPC nodes).")
+    parser.add_argument("--wandb-offline", action="store_true", help="Run W&B in offline mode.")
     return parser.parse_args()
 
 
@@ -48,7 +54,7 @@ def main() -> None:
 
     print(
         f"[train.py] task={args.task} | profile={cfg['selected_profile']} | "
-        f"device={device} | amp_dtype={amp_dtype} | seed={seed}"
+        f"device={device} | amp_dtype={amp_dtype} | seed={seed} | resume={args.resume}"
     )
 
     run = init_wandb(cfg, run_name=args.run_name, enabled=not args.no_wandb, offline=args.wandb_offline)
