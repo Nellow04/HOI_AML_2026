@@ -156,7 +156,7 @@ Running everything smoothly on Google Colab across 4 teammates requires 4 engine
   - `calibration.tar.gz` and `models.tar.gz` from [dex-ycb.github.io](https://dex-ycb.github.io/)
   - `MANO_RIGHT.pkl` and `MANO_LEFT.pkl` from [mano.is.tue.mpg.de](https://mano.is.tue.mpg.de/) (free PoliTO academic registration)
   - Pretrained HaMeR weights from [github.com/geopavlakos/hamer](https://github.com/geopavlakos/hamer)
-- [ ] **0.4 Create `notebooks/colab_runner.ipynb`** (mounts Drive, clones/pulls `dev`, installs `requirements.txt`, runs `python scripts/check_env.py --profile colab_t4`).
+- [x] **0.4 Create `notebooks/colab_runner.ipynb`** (mounts Drive, clones/pulls `dev`, installs `requirements.txt`, stages data to `/content/data/`, runs `python scripts/check_env.py --profile colab_t4`) *(DONE)*.
 - [ ] **0.5 Create shared Weights & Biases team project (`hoi-aml-2026`)** and set `entity` in `configs/base.yaml`.
 - [ ] **0.6 Bring remaining open questions (`Docs/TA_QUESTIONS.md`)** to Wednesday's TA meeting / Discord.
 
