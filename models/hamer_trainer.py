@@ -412,8 +412,9 @@ def train_one_epoch_hamer(
             if wandb_run is not None and log_every_steps > 0 and (global_step % log_every_steps == 0):
                 log_payload = {f"train/{k}": v for k, v in scalars.items()}
                 log_payload["train/lr_head"] = float(optimizer.param_groups[0]["lr"])
-                if len(optimizer.param_groups) > 1:
-                    log_payload["train/lr_backbone"] = float(optimizer.param_groups[-1]["lr"])
+                bb_groups = [g for g in optimizer.param_groups if str(g.get("group", "")).startswith("backbone")]
+                if bb_groups:
+                    log_payload["train/lr_backbone"] = float(bb_groups[0]["lr"])
                 wandb_run.log(log_payload, step=global_step)
 
         for k, v in scalars.items():
@@ -711,13 +712,14 @@ def train_hamer_from_config(
     )
     grad_ckpt = bool(hamer_cfg.get("gradient_checkpointing", True))
 
-    # Load pretrained HaMeR weights as initialization (when resuming, resume_path overrides weights)
+    # Load pretrained HaMeR weights as initialization (or infer exact arch from `resume` checkpoint)
     model = HaMeRWrapper(
         ckpt_dir=paths["hamer_ckpt_dir"],
         mano_dir=paths["mano_dir"],
         device=device,
         freeze_backbone=(ft_mode == "decoder_only"),
-        load_weights=(resume is None),
+        checkpoint_path=resume,
+        load_weights=True,
         gradient_checkpointing=grad_ckpt,
         strict_load=bool(hamer_cfg.get("strict_load", True)),
     )
