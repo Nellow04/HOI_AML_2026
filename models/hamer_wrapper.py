@@ -1256,6 +1256,20 @@ class HaMeRWrapper(nn.Module):
         """Toggle activation checkpointing inside ViT blocks (saves VRAM on Colab T4)."""
         self.backbone.use_checkpoint = bool(enabled)
 
+    def set_drop_path_rate(self, drop_path_rate: float) -> None:
+        """Update stochastic depth (`DropPath`) probabilities across ViT blocks.
+
+        Official HaMeR pretraining uses `drop_path_rate=0.55` for 1M-step training; lowering
+        it (e.g., `0.0` or `0.1`) during short Part 2B fine-tuning prevents randomly dropping
+        half of the unfrozen tail blocks on every batch (zero state_dict key changes).
+        """
+        rate = float(drop_path_rate)
+        if rate < 0.0 or rate >= 1.0:
+            raise ValueError(f"drop_path_rate must be in [0.0, 1.0), got {rate}")
+        dpr = np.linspace(0.0, rate, len(self.backbone.blocks)).tolist()
+        for blk, p in zip(self.backbone.blocks, dpr):
+            blk.drop_path = DropPath(p) if p > 0.0 else nn.Identity()
+
     def train(self, mode: bool = True) -> "HaMeRWrapper":
         """Override `train()` so frozen ViT blocks stay in `.eval()` (no DropPath noise)."""
         super().train(mode)

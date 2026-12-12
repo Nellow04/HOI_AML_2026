@@ -150,6 +150,7 @@ def test_hamer_eval_yaml_overrides_base_cleanly() -> None:
     assert cfg["dataset"]["canonical_right_hand"] is True
     assert cfg["hamer"]["gradient_checkpointing"] is True
     assert cfg["hamer"]["finetune_mode"] == "partial_vit"
+    assert cfg["hamer"]["finetune_drop_path_rate"] == 0.0
     assert cfg["wandb"]["run_prefix"] == "p2_hamer_"
     assert cfg["wandb"]["entity"] == "nello-politecnico-di-torino"
     assert cfg["checkpointing"]["keep_best_metric"] == "val/mpvpe"
@@ -364,6 +365,7 @@ def test_hamer_finetune_loop_checkpoint_and_resume() -> None:
             finetune_mode="partial_vit",
             unfreeze_last_n_blocks=1,
             gradient_checkpointing=True,
+            drop_path_rate=0.0,
             grad_accum_steps=2,
             ckpt_prefix="hamer_ft",
         )
@@ -412,6 +414,7 @@ def test_hamer_finetune_loop_checkpoint_and_resume() -> None:
             finetune_mode="partial_vit",
             unfreeze_last_n_blocks=1,
             gradient_checkpointing=True,
+            drop_path_rate=0.0,
             grad_accum_steps=2,
             ckpt_prefix="hamer_ft",
             resume_path=last_ckpt,

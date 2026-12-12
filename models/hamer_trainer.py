@@ -148,6 +148,7 @@ def configure_hamer_trainable_scope(
     finetune_mode: str = "partial_vit",
     unfreeze_last_n_blocks: int = 4,
     gradient_checkpointing: bool = True,
+    drop_path_rate: float | None = None,
 ) -> Tuple[int, int]:
     """Configure frozen/unfrozen ViT-H layers + activation checkpointing for T4 16 GB VRAM.
 
@@ -170,6 +171,8 @@ def configure_hamer_trainable_scope(
             p.requires_grad_(False)
 
     model.set_gradient_checkpointing(bool(gradient_checkpointing))
+    if drop_path_rate is not None:
+        model.set_drop_path_rate(float(drop_path_rate))
 
     trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
     total = sum(p.numel() for p in model.parameters())
@@ -439,6 +442,7 @@ def run_hamer_training_loop(
     finetune_mode: str = "partial_vit",
     unfreeze_last_n_blocks: int = 4,
     gradient_checkpointing: bool = True,
+    drop_path_rate: float | None = None,
     lr_head: float = 1e-4,
     lr_backbone: float = 1e-5,
     weight_decay: float = 1e-4,
@@ -468,10 +472,12 @@ def run_hamer_training_loop(
         finetune_mode=finetune_mode,
         unfreeze_last_n_blocks=unfreeze_last_n_blocks,
         gradient_checkpointing=gradient_checkpointing,
+        drop_path_rate=drop_path_rate,
     )
     print(
         f"[hamer_trainer] finetune_mode={finetune_mode} | unfreeze_last_n_blocks={unfreeze_last_n_blocks} | "
-        f"grad_ckpt={gradient_checkpointing} | trainable={trainable / 1e6:.2f}M / {total / 1e6:.2f}M params"
+        f"grad_ckpt={gradient_checkpointing} | drop_path_rate={drop_path_rate} | "
+        f"trainable={trainable / 1e6:.2f}M / {total / 1e6:.2f}M params"
     )
 
     criterion = HaMeRFineTuneLoss(weights=loss_weights, img_w=img_w, img_h=img_h)
@@ -500,6 +506,7 @@ def run_hamer_training_loop(
                 "hamer_finetune_mode": finetune_mode,
                 "hamer_unfreeze_last_n_blocks": unfreeze_last_n_blocks,
                 "hamer_gradient_checkpointing": gradient_checkpointing,
+                "hamer_drop_path_rate": drop_path_rate,
                 "hamer_trainable_params": trainable,
                 "hamer_total_params": total,
             },
@@ -633,6 +640,8 @@ def train_hamer_from_config(
     index_path: str | None = None,
     finetune_mode: str | None = None,
     unfreeze_last_n_blocks: int | None = None,
+    drop_path_rate: float | None = None,
+    ckpt_prefix: str | None = None,
     epochs: int | None = None,
     batch_size: int | None = None,
     grad_accum_steps: int | None = None,
@@ -711,6 +720,16 @@ def train_hamer_from_config(
         else hamer_cfg.get("unfreeze_last_n_blocks", 4)
     )
     grad_ckpt = bool(hamer_cfg.get("gradient_checkpointing", True))
+    resolved_dpr = (
+        float(drop_path_rate)
+        if drop_path_rate is not None
+        else (
+            float(hamer_cfg["finetune_drop_path_rate"])
+            if hamer_cfg.get("finetune_drop_path_rate") is not None
+            else None
+        )
+    )
+    resolved_prefix = str(ckpt_prefix or tr_cfg.get("ckpt_prefix", "hamer_ft"))
 
     # Load pretrained HaMeR weights as initialization (or infer exact arch from `resume` checkpoint)
     model = HaMeRWrapper(
@@ -742,6 +761,7 @@ def train_hamer_from_config(
         finetune_mode=ft_mode,
         unfreeze_last_n_blocks=n_unfreeze,
         gradient_checkpointing=grad_ckpt,
+        drop_path_rate=resolved_dpr,
         lr_head=float(lr_head or tr_cfg.get("lr_head", 1e-4)),
         lr_backbone=float(lr_backbone or tr_cfg.get("lr_backbone", 1e-5)),
         weight_decay=float(tr_cfg.get("weight_decay", 1e-4)),
@@ -752,7 +772,7 @@ def train_hamer_from_config(
         loss_weights=tr_cfg.get("loss_weights"),
         img_w=int(ds_cfg.get("image_width", 640)),
         img_h=int(ds_cfg.get("image_height", 480)),
-        ckpt_prefix=str(tr_cfg.get("ckpt_prefix", "hamer_ft")),
+        ckpt_prefix=resolved_prefix,
         keep_best_metric=str(ckpt_cfg.get("keep_best_metric", "val/mpvpe")),
         resume_path=resume,
         log_every_steps=int(tr_cfg.get("log_every_steps", 50)),

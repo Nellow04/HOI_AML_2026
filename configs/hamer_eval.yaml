@@ -25,6 +25,7 @@ hamer:
   finetune_mode: "partial_vit"
   unfreeze_last_n_blocks: 4
   gradient_checkpointing: true          # Cuts ViT activation memory dramatically on Colab T4
+  finetune_drop_path_rate: 0.0          # Disables 0.55 pretraining DropPath on unfrozen tail blocks during short FT
   strict_load: true
 
 training:

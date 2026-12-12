@@ -45,6 +45,8 @@ def parse_args() -> argparse.Namespace:
         help="(task=hamer) Fine-tuning scope on Colab T4 16 GB.",
     )
     parser.add_argument("--unfreeze-last-n-blocks", type=int, default=None, help="(task=hamer) ViT tail blocks.")
+    parser.add_argument("--drop-path-rate", type=float, default=None, help="(task=hamer) ViT DropPath rate for FT.")
+    parser.add_argument("--ckpt-prefix", type=str, default=None, help="(task=hamer) Checkpoint filename prefix.")
     parser.add_argument("--epochs", type=int, default=None, help="Optional epoch count override.")
     parser.add_argument("--batch-size", type=int, default=None, help="Optional train batch size override.")
     parser.add_argument("--grad-accum-steps", type=int, default=None, help="Optional gradient accumulation override.")
@@ -93,6 +95,8 @@ def main() -> None:
                 index_path=args.index_path,
                 finetune_mode=args.finetune_mode,
                 unfreeze_last_n_blocks=args.unfreeze_last_n_blocks,
+                drop_path_rate=args.drop_path_rate,
+                ckpt_prefix=args.ckpt_prefix,
                 epochs=args.epochs,
                 batch_size=args.batch_size,
                 grad_accum_steps=args.grad_accum_steps,

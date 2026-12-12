@@ -299,6 +299,14 @@ def test_freeze_backbone_keeps_eval_and_supports_unfreeze_and_grad_checkpointing
     assert wrapper.backbone.blocks[-1].attn.qkv.weight.grad is not None
     assert torch.isfinite(wrapper.backbone.blocks[-1].attn.qkv.weight.grad).all()
 
+    # Verify set_drop_path_rate updates stochastic depth without altering state_dict keys
+    keys_before = list(wrapper.backbone.state_dict().keys())
+    wrapper.set_drop_path_rate(0.0)
+    assert all(isinstance(blk.drop_path, nn.Identity) for blk in wrapper.backbone.blocks)
+    wrapper.set_drop_path_rate(0.15)
+    assert wrapper.backbone.blocks[-1].drop_path.drop_prob == pytest.approx(0.15)
+    assert list(wrapper.backbone.state_dict().keys()) == keys_before
+
 
 # ==============================================================================
 # 3. Exact Geometric Round-Trip: Crop -> Full-Image DexYCB + Left-Hand Un-Flip
