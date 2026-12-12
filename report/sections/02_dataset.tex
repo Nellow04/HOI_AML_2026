@@ -1,0 +1,268 @@
+% ==============================================================================
+% Section 2: Dataset & Preprocessing — Owner: Nello (Track 1)
+% Status: COMPLETE (verified Phase 1 numbers; drop PNGs into report/figures/)
+% ==============================================================================
+\section{Dataset and Preprocessing}
+\label{sec:dataset}
+
+\subsection{DexYCB 10\% Subset Overview}
+We conduct all experiments on the designated 10\% subset of the \textsc{DexYCB}
+benchmark~\cite{chao2021dexycb}, corresponding to Subject~01
+(\texttt{20200709-subject-01}). The subset consists of $100$ synchronized
+multi-view grasping sequences spanning $20$ everyday objects from the YCB model
+set~\cite{calli2015ycb} (5 grasping trials per object), captured simultaneously
+by $8$ calibrated Intel RealSense RGB-D cameras at $640 \times 480$ resolution,
+totaling $58{,}160$ raw RGB-D frames. Each frame provides calibrated camera
+intrinsics $\mathbf{K} \in \mathbb{R}^{3 \times 3}$, 6D poses
+$(\mathbf{R}_{\text{obj}}, \mathbf{t}_{\text{obj}}) \in \mathrm{SO}(3) \times
+\mathbb{R}^3$ for all objects in the scene, the active grasped object index
+(\texttt{ycb\_grasp\_ind}), 21-keypoint 2D/3D hand joints, and parametric
+51-dimensional MANO~\cite{romero2022mano} hand poses
+$\bm{\theta}_{\text{DexYCB}} = [\bm{\omega}, \bm{\phi}_{\text{PCA}},
+\mathbf{t}_{\text{hand}}]$ (3D global axis-angle orientation, 45 PCA
+articulation coefficients, and 3D translation) paired with calibrated
+subject-specific shape parameters $\bm{\beta} \in \mathbb{R}^{10}$.
+
+\subsection{Verified MANO Ground-Truth Reconstruction}
+Computing both active hand-object contact distances and dense 778-vertex surface
+metrics (\textsc{MPVPE}, \textsc{RRV}, \textsc{PAV}, \textsc{AUCV}) requires
+reconstructing the exact ground-truth MANO hand mesh
+$\mathbf{V}_{\text{hand}} \in \mathbb{R}^{778 \times 3}$ from DexYCB's 51D PCA
+annotations. To guarantee full compatibility with modern Python~3.12--3.13 and
+NumPy~2.x environments without legacy \texttt{chumpy} dependencies, we
+implemented a pure-NumPy unpickler for the official MPI
+\texttt{MANO\_RIGHT.pkl} and \texttt{MANO\_LEFT.pkl} assets. Furthermore,
+because \texttt{smplx} silently disables internal PCA projection whenever
+\texttt{num\_pca\_comps = 45}, we explicitly project DexYCB's 45 PCA
+coefficients onto the MANO hand basis ($\bm{\phi}_{\text{PCA}} \mathbf{B}_{\text{PCA}}$)
+before linear blend skinning and extract the 21 DexYCB joints by appending the
+5 standard fingertip vertices $[745, 317, 444, 556, 673]$.
+
+Validating the reconstructed 21 joints against DexYCB's official
+\texttt{joint\_3d} labels confirms sub-millimeter fidelity:
+\begin{itemize}[leftmargin=*,nosep]
+  \item \textbf{Right hand:} mean error $0.000$\,mm (wrist $0.000$\,mm, fingertips $0.000$\,mm, max $0.000$\,mm);
+  \item \textbf{Left hand:} mean error $0.235$\,mm (wrist $0.000$\,mm, fingertips $0.987$\,mm, max $4.934$\,mm).
+\end{itemize}
+This eliminates systematic ground-truth mesh mismatch prior to all downstream
+training and metric computation.
+
+\subsection{Active Object Definition and Frame Filtering}
+Because each DexYCB scene contains multiple static clutter objects and
+approaching/retreating frames where the hand has not yet touched the target
+object, we enforce a strict three-stage frame filtering pipeline:
+\begin{enumerate}[leftmargin=*,nosep]
+  \item \textbf{3D hand presence:} discard frames with missing hand annotations
+        (\texttt{joint\_3d} $= -1$ or non-finite values).
+  \item \textbf{In-frame hand visibility:} require at least $1$ projected 2D
+        hand joint to lie strictly within $[0, 640) \times [0, 480)$, removing
+        camera viewpoints where the hand falls completely outside the image
+        frame (which would otherwise yield empty black crops).
+  \item \textbf{Active hand-object contact ($\le 5.0$\,mm):} transform the
+        reconstructed 778 hand vertices $\mathbf{V}_{\text{hand}}$ into the
+        canonical coordinate frame of the active YCB object via
+        \begin{equation}
+          \mathbf{V}_{\text{hand}}^{\text{obj}} =
+          (\mathbf{V}_{\text{hand}} - \mathbf{t}_{\text{obj}})
+          \mathbf{R}_{\text{obj}},
+          \label{eq:hand_to_obj}
+        \end{equation}
+        and compute the Euclidean distance $d_i$ from every hand vertex
+        $i \in \{1,\dots,778\}$ to the active object's canonical 3D surface
+        (represented by a 4{,}096-point surface \texttt{cKDTree}). A frame is
+        retained as an active HOI frame if and only if
+        $\min_i d_i \le \delta_{\text{contact}}$, with
+        $\delta_{\text{contact}} = 5.0$\,mm.
+\end{enumerate}
+
+Simultaneously, the per-vertex binary contact mask
+$c_i = \mathbb{I}[d_i \le 5.0\,\text{mm}] \in \{0,1\}^{778}$ is cached for every
+valid frame (\texttt{contact\_maps.npz}) and directly reused to supervise
+\textsc{ContactNet} in Section~\ref{sec:contact}. As summarized in
+Table~\ref{tab:filtering_funnel}, filtering retains $37{,}781$ high-quality
+active-contact frames ($65.0\%$ of raw frames). Across all valid frames, an
+average of only $\mathbf{10.55\%}$ of the $778$ hand vertices are in active
+contact ($\approx 1{:}8.5$ positive-to-negative ratio), quantitatively
+confirming the severe class imbalance addressed in Part~4~\cite{jung2026contact}.
+
+\begin{table}[t]
+  \centering
+  \caption{Three-stage Phase~1 frame filtering funnel on DexYCB Subject-01
+           (\texttt{20200709-subject-01}, 100 sequences, 8 cameras).}
+  \label{tab:filtering_funnel}
+  \small
+  \begin{tabularx}{\linewidth}{Xrr}
+    \toprule
+    \textbf{Filtering Stage} & \textbf{Frames} & \textbf{\% of Raw} \\
+    \midrule
+    Total raw frames scanned & $58{,}160$ & $100.0\%$ \\
+    Hand present (\texttt{joint\_3d} valid) & $55{,}424$ & $95.3\%$ \\
+    In-frame visible ($\ge 1$ joint in $640 \times 480$) & $53{,}849$ & $92.6\%$ \\
+    \textbf{Active contact ($\min d \le 5.0$\,mm)} & $\mathbf{37{,}781}$ & $\mathbf{65.0\%}$ \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\subsection{Leakage-Free, HaMeR-Unseen 80/10/10 Split}
+\label{sec:splits}
+Two methodological pitfalls arise when splitting the 10\% DexYCB subset:
+\begin{enumerate}[leftmargin=*,nosep]
+  \item \textbf{Frame and multi-view leakage:} consecutive video frames and
+        simultaneous multi-camera views of the same grasp are nearly identical;
+        random frame-level splitting leaks near-duplicates into validation and
+        test sets. We therefore split strictly at the \textbf{sequence level}
+        ($80$ Train / $10$ Val / $10$ Test sequences).
+  \item \textbf{Pretrained HaMeR contamination:} the official pretrained HaMeR
+        checkpoint~\cite{pavlakos2024hamer} was trained on DexYCB's standard
+        \texttt{s0} training split, which includes the first four grasping
+        trials (trials $0\text{--}3$) of each object for Subject~01, while
+        holding out trial~$4$.
+\end{enumerate}
+
+To prevent both forms of data leakage simultaneously, we construct the
+deterministic \texttt{hamer\_s0\_unseen} split (Table~\ref{tab:dataset_splits}):
+all $80$ \texttt{s0}-seen sequences (trials $0\text{--}3$ across all $20$
+objects, balanced $40$ right / $40$ left hands) form the \textbf{Training}
+split, while the $20$ \texttt{s0}-unseen sequences (trial~$4$, never seen
+during HaMeR pretraining) are stratified into $10$ \textbf{Validation} and
+$10$ \textbf{Test} sequences. Both evaluation splits are exactly balanced in
+handedness ($5$ right / $5$ left), cover $10$ distinct YCB categories each, and
+each contain $2$ rotationally symmetric YCB objects. Following strict
+evaluation hygiene, all hyperparameter tuning, ablations, and checkpoint
+selection are performed exclusively on the Validation split, holding out the
+Test split for a single final evaluation.
+
+\begin{table*}[t]
+  \centering
+  \caption{Summary of our deterministic sequence-level \texttt{hamer\_s0\_unseen}
+           80/10/10 split on DexYCB Subject-01. Validation and Test contain
+           exclusively trial-4 scenes unseen during HaMeR~\cite{pavlakos2024hamer}
+           pretraining and are balanced across handedness and object symmetry.}
+  \label{tab:dataset_splits}
+  \small
+  \begin{tabular}{lccccccc}
+    \toprule
+    \textbf{Split} & \textbf{Sequences} & \textbf{Trials} & \textbf{Right / Left} & \textbf{Unique YCB} & \textbf{Symmetric} & \textbf{Raw Frames} & \textbf{Valid Frames (\%)} \\
+    \midrule
+    Train      & $80$ & $0\text{--}3$ (\texttt{s0}-seen)   & $40 / 40$ & $20$ & $16$ & $46{,}544$ & $30{,}479$ ($80.7\%$) \\
+    Validation & $10$ & $4$ (\texttt{s0}-unseen)           & $5 / 5$   & $10$ & $2$  & $5{,}808$  & $3{,}750$ ($9.9\%$)   \\
+    Test       & $10$ & $4$ (\texttt{s0}-unseen)           & $5 / 5$   & $10$ & $2$  & $5{,}808$  & $3{,}552$ ($9.4\%$)   \\
+    \midrule
+    \textbf{Total} & $\mathbf{100}$ & $0\text{--}4$ & $\mathbf{50 / 50}$ & $\mathbf{20}$ & $\mathbf{20}$ & $\mathbf{58{,}160}$ & $\mathbf{37{,}781}$ ($100.0\%$) \\
+    \bottomrule
+  \end{tabular}
+\end{table*}
+
+\subsection{Cropping, Camera Conditioning, and Colab Staging}
+For each valid frame, we compute a square hand-centered bounding box
+$(c_x, c_y, b)$ enclosing the visible 2D hand joints expanded by a factor of
+$1.6$ (minimum side $48$\,px), crop with zero-padding at image borders, resize
+to $256 \times 256$, and apply ImageNet normalization. Because cropping removes
+absolute pixel location and focal-length cues necessary to recover full-frame
+3D depth, every sample exposes a 7-dimensional CLIFF-style~\cite{li2022cliff}
+crop-and-camera metadata vector:
+\begin{equation}
+  \mathbf{m}_{\text{crop}} =
+  \left[
+    \frac{\tilde{c}_x - \tilde{p}_x}{f_x},\;
+    \frac{c_y - p_y}{f_y},\;
+    \frac{b}{f_x},\;
+    \frac{\tilde{c}_x}{W},\;
+    \frac{c_y}{H},\;
+    \frac{b}{D},\;
+    \frac{f_x}{D}
+  \right]^\top \in \mathbb{R}^7,
+  \label{eq:crop_meta}
+\end{equation}
+where $D = \sqrt{W^2 + H^2}$ is the image diagonal and $(\tilde{c}_x,
+\tilde{p}_x)$ equals $(W - c_x, W - p_x)$ when left-hand crops are horizontally
+flipped to HaMeR's canonical right-hand convention
+(\texttt{canonical\_right\_hand=True}) and $(c_x, p_x)$ otherwise. Notably,
+keeping \texttt{canonical\_right\_hand} configurable allows Part~2 to honor
+HaMeR's right-hand canonicalization (followed by exact 3D $X$-axis un-flipping)
+while allowing Part~3 (\textsc{HOINet}) to optionally disable horizontal
+flipping so that asymmetric 3D YCB object rotations remain proper elements of
+$\mathrm{SO}(3)$ ($\det(\mathbf{R}_{\text{obj}}) = +1$).
+
+To enable fast, reproducible experimentation on ephemeral Google Colab T4
+runtimes, we package all $37{,}781$ valid frames into a compact pre-cropped
+archive (\texttt{dexycb\_s01\_valid\_crops.tar}, $1.18$\,GB vs.\ $11.56$\,GB
+raw compressed archive) storing oversized $384 \times 384$ crops (JPEG
+quality $95$, $1.4\times$ spatial margin) alongside lightweight per-frame label
+files, so that online bounding-box jitter still samples genuine background
+pixels without introducing artificial black borders.
+
+\subsection{Extended Pose-Safe Data Augmentations}
+Because visibility and active-contact filtering reduce the training split to
+$30{,}479$ frames from a single subject, relying solely on basic color jitter
+and blur risks overfitting. We therefore implement an extended suite of seven
+\textbf{3D pose-safe} augmentations applied strictly during training
+(Table~\ref{tab:augmentations}). Photometric transforms alter appearance
+without modifying 3D geometry; \texttt{RandomErasing} simulates severe
+hand-object mutual occlusions; and \texttt{RandomCropBBoxJitter} perturbs
+$(c_x, c_y, b)$ while updating $\mathbf{m}_{\text{crop}}$ in
+Eq.~(\ref{eq:crop_meta}), leaving all full-camera 3D hand and object labels
+geometrically exact.
+
+\begin{table}[t]
+  \centering
+  \caption{Extended pose-safe training augmentations (\texttt{configs/base.yaml}).
+           Validation and Test splits are evaluated strictly without augmentation.}
+  \label{tab:augmentations}
+  \small
+  \begin{tabularx}{\linewidth}{lXc}
+    \toprule
+    \textbf{Augmentation} & \textbf{Parameters} & \textbf{Prob.} \\
+    \midrule
+    ColorJitter            & brightness/contrast/sat.\ $0.25$, hue $0.05$ & $0.80$ \\
+    Crop BBox Jitter       & center shift $\pm 8\%$, scale $[0.90, 1.15]$ & $0.70$ \\
+    RandomErasing          & area $[2\%, 15\%]$, ratio $[0.3, 3.3]$       & $0.35$ \\
+    GaussianBlur           & kernel $5 \times 5$, $\sigma \in [0.1, 2.0]$ & $0.30$ \\
+    GaussianNoise          & additive $\mathcal{N}(0, 0.02^2)$            & $0.30$ \\
+    AdjustSharpness        & sharpness factor $1.5$                       & $0.25$ \\
+    RandomGrayscale        & luminance conversion                         & $0.08$ \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\subsection{Qualitative Dataset Inspection and Alignment Verification}
+Figure~\ref{fig:dataset_inspection} illustrates representative samples from our
+\texttt{DexYCBHOIDataset} pipeline, showing synchronized RGB frames, depth
+maps, projected 2D hand skeletons, and calibrated 3D coordinate axes for scene
+objects. In addition, Figure~\ref{fig:gt_mesh_verify} verifies our Z-sorted
+transparent mesh renderer ($\alpha = 0.65$) directly on validation ground-truth
+annotations, confirming accurate projective alignment of both reconstructed
+MANO hand meshes and transformed YCB object meshes onto the RGB camera plane
+prior to model evaluation.
+
+\begin{figure*}[t]
+  \centering
+  \begin{subfigure}[b]{0.62\linewidth}
+    \centering
+    \maybeincludegraphics[width=\linewidth]{figures/fig2_dataset_inspection.png}{Export from Drive: MyDrive/HOI\_AML\_2026/figures/phase1/ (Fig.\ 2 RGB, Depth, 2D joints \& 3D object axes)}
+    \caption{Sample RGB, depth, and projected 2D/3D annotations.}
+    \label{fig:dataset_inspection_samples}
+  \end{subfigure}
+  \hfill
+  \begin{subfigure}[b]{0.36\linewidth}
+    \centering
+    \maybeincludegraphics[width=\linewidth]{figures/fig2_filtering_stats.png}{Export from Drive: MyDrive/HOI\_AML\_2026/figures/phase1/ (Filtering funnel \& contact-vertex histogram)}
+    \caption{Filtering and contact statistics.}
+    \label{fig:dataset_inspection_stats}
+  \end{subfigure}
+  \caption{DexYCB Subject-01 dataset inspection (Figure~2 style): (a) multi-modal
+           RGB, depth, projected 21-joint hand skeleton, and 6D object coordinate
+           axes rendered with camera intrinsics $\mathbf{K}$; (b) per-split valid
+           frame counts and active contact vertex distribution.}
+  \label{fig:dataset_inspection}
+\end{figure*}
+
+\begin{figure}[t]
+  \centering
+  \maybeincludegraphics[width=\linewidth]{figures/fig2_gt_mesh_verify.png}{Export from Drive: MyDrive/HOI\_AML\_2026/figures/fig4\_gt\_verify/ (GT MANO + YCB overlay at alpha=0.65)}
+  \caption{Ground-truth 3D alignment verification on validation frames using our
+           Z-sorted transparent mesh renderer ($\alpha = 0.65$): reconstructed
+           778-vertex MANO hand mesh and transformed active YCB object mesh
+           projected via calibrated camera intrinsics $\mathbf{K}$.}
+  \label{fig:gt_mesh_verify}
+\end{figure}

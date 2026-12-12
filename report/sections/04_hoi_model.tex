@@ -1,0 +1,93 @@
+% ==============================================================================
+% Section 4: HOI Pose Estimation Model — Owner: Alessio (Track 3) + Nello (Fig. 4)
+% Status: SCAFFOLD READY (Official Table 2 Baseline row pre-filled)
+% ==============================================================================
+\section{HOI Pose Estimation Model}
+\label{sec:hoi_model}
+
+\subsection{Architecture Design (\textsc{HOINet})}
+\todo{Alessio: Detail the frozen HaMeR~\cite{pavlakos2024hamer} ViT-H spatial
+feature extractor, adaptive average pooling + shared projection MLP
+($\mathrm{LATENT\_DIM} = 512$), CLIFF-style~\cite{li2022cliff}
+$\mathbf{m}_{\text{crop}}$ conditioning, and the three specialized prediction
+heads: (i)~Hand Head~1 predicting MANO~\cite{romero2022mano} pose parameters and
+global 3D translation, (ii)~Hand Head~2 regressing 21 wrist-relative 3D hand
+joints, and (iii)~Object Head combining shared features with a learned
+21-class YCB~\cite{calli2015ycb} category embedding to predict 3D translation
+and 3D rotation.}
+
+\begin{figure*}[t]
+  \centering
+  \maybeincludegraphics[width=0.92\linewidth]{figures/fig3_hoi_architecture.png}{Architecture diagram of our HOINet model (frozen HaMeR ViT-H -> pooling/shared MLP + crop\_meta -> Hand Head 1, Hand Head 2, Object Head)}
+  \caption{Architecture of our multi-task HOI pose estimation model
+           (\textsc{HOINet}), extending the frozen HaMeR ViT-H backbone with
+           crop-camera conditioning and dedicated hand and object pose heads.}
+  \label{fig:hoi_architecture}
+\end{figure*}
+
+\subsection{Multi-Task Loss Function and Targeted Improvements}
+Following the project formulation, we optimize a multi-task objective combining
+hand mesh/pose, relative hand joint, 6D object pose, and relative hand-object
+translation supervision:
+\begin{equation}
+  \mathcal{L}_{\text{total}} =
+  \lambda_{\text{mesh}}\mathcal{L}_{\text{mesh}}
+  + \lambda_{\text{joints}}\mathcal{L}_{\text{joints}}
+  + \lambda_{\text{obj}}\mathcal{L}_{\text{obj}}
+  + \lambda_{\text{rel}}\mathcal{L}_{\text{rel}}
+  + \dots
+  \label{eq:hoi_loss}
+\end{equation}
+\todo{Alessio: Specify the exact baseline MSE terms and the targeted
+improvements validated via W\&B ablations (e.g., $\mathbf{m}_{\text{crop}}$
+conditioning, antipodal-safe quaternion / 6D rotation~\cite{zhou2019continuity}
+loss, differentiable transformed YCB point-cloud loss aligned with \textsc{ADD},
+and relative translation / penetration regularization). Add a compact
+Validation ablation table summarizing each design choice.}
+
+\subsection{Quantitative Results and Error Analysis}
+\todo{Alessio: Fill in Table~\ref{tab:hoi_table2} with Wave~3 Test Set numbers
+for \textbf{HaMeR-pretrained} and \textbf{Your model} (the reference
+\textbf{Baseline} row from the project specification is already pre-filled).
+Analyze the main sources of error: hand vs.\ object pose, global translation
+vs.\ root-relative vs.\ Procrustes-aligned pose, rotation vs.\ translation
+contribution to \textsc{ADD}, physical interpenetration (\textsc{PD}), and
+per-object YCB failure breakdown.}
+
+\begin{table*}[t]
+  \centering
+  \caption{Table~2: Performance comparison across models on our held-out DexYCB
+           Test split (Baseline reference values from project specification;
+           \todo{fill Wave~3 Test numbers for HaMeR-pretrained and Your model}).}
+  \label{tab:hoi_table2}
+  \footnotesize
+  \setlength{\tabcolsep}{4.5pt}
+  \begin{tabular}{lcccccccccc}
+    \toprule
+    \textbf{Model} & \textbf{MPVPE} & \textbf{RRV} & \textbf{PAV} & \textbf{AUCV} & \textbf{MPJPE} & \textbf{RRJ} & \textbf{PAJ} & \textbf{AUCJ} & \textbf{ADD} & \textbf{PD} \\
+                   & [mm] $\downarrow$ & [mm] $\downarrow$ & [mm] $\downarrow$ & (0--50\,mm) $\uparrow$ & [mm] $\downarrow$ & [mm] $\downarrow$ & [mm] $\downarrow$ & (0--50\,mm) $\uparrow$ & [mm] $\downarrow$ & [mm] $\downarrow$ \\
+    \midrule
+    HaMeR-pretrained & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & NA & NA \\
+    Baseline (spec)  & $72.82$ & $64.51$ & $8.80$ & $0.17$ & $57.62$ & $21.20$ & $11.02$ & $0.11$ & $96.90$ & $2.42$ \\
+    \textbf{Your model} & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd \\
+    \bottomrule
+  \end{tabular}
+\end{table*}
+
+\subsection{Qualitative Results}
+\todo{Nello \& Alessio: Discuss Figure~\ref{fig:hoi_qualitative} generated via
+\texttt{scripts/render\_qualitative.py --mode compare} (transparent Z-sorted
+778-vertex MANO hand mesh + transformed YCB object mesh at $\alpha = 0.65$ plus
+projected 2D keypoints, side-by-side with GT), highlighting both high-accuracy
+grasps and representative failure cases (severe occlusions, depth bias,
+symmetric-object orientation flips, and interpenetration).}
+
+\begin{figure*}[t]
+  \centering
+  \maybeincludegraphics[width=0.95\linewidth]{figures/fig4_hoi_qualitative.png}{Export from Drive: scripts/render\_qualitative.py --mode compare (GT vs. Predicted MANO + YCB meshes at alpha=0.65: best predictions + failure cases)}
+  \caption{Qualitative HOI pose estimation overlays (Figure~4 style): predicted
+           MANO hand mesh and transformed YCB object mesh rendered with
+           transparency ($\alpha = 0.65$) and projected 2D joints alongside
+           ground-truth annotations.}
+  \label{fig:hoi_qualitative}
+\end{figure*}

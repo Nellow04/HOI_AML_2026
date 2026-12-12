@@ -1,0 +1,46 @@
+% ==============================================================================
+% Section 1: Introduction & Literature Review — Owner: Francesco (Track 4)
+% Status: SCAFFOLD READY (fill each subsection per project spec Part 0)
+% ==============================================================================
+\section{Introduction and Literature Review}
+\label{sec:intro}
+
+Monocular 3D Hand-Object Interaction (HOI) understanding is a foundational
+problem in computer vision, robotics, and augmented/virtual reality. While early
+pipelines treated hand pose estimation and object tracking independently
+\cite{pavlakos2024hamer,yang2025multiview}, contemporary approaches jointly
+infer hand articulation, 6D object pose, and physical contact cues to resolve
+severe mutual occlusions and monocular depth ambiguity
+\cite{hasson2019obman,hampali2020honnotate,fan2024hold,swamy2023showme,rim2026show3d,ilic2026egophi}.
+
+\subsection{Task Distinction and Taxonomy}
+\todo{Francesco: Clarify functional and algorithmic differences between
+\textbf{HOI Pose Estimation} (predicting 6D pose of known rigid CAD templates +
+parametric hand pose, e.g., DexYCB~\cite{chao2021dexycb}, HOnnotate~\cite{hampali2020honnotate})
+and \textbf{HOI Reconstruction} (jointly recovering unknown/category-agnostic 3D
+object geometry and hand surfaces, e.g., ObMan~\cite{hasson2019obman},
+SHOWMe~\cite{swamy2023showme}, HOLD~\cite{fan2024hold}, Show3D~\cite{rim2026show3d}).}
+
+\subsection{Hand and Object Representation Analysis}
+\todo{Francesco: Contrast parametric hand models such as MANO~\cite{romero2022mano}
+(778-vertex articulated mesh driven by pose $\bm{\theta}$ and shape $\bm{\beta}$)
+against sparse 21-keypoint skeleton models and non-parametric / implicit surface
+representations (SDFs, NeRFs, neural fields used in HOLD~\cite{fan2024hold}),
+plus 3D object rotation representations (quaternions vs.\ continuous 6D
+rotations~\cite{zhou2019continuity}).}
+
+\subsection{Evaluation Metrics}
+\todo{Francesco: Formally define the hand metrics (\textsc{MPJPE}, \textsc{RRJ},
+\textsc{PAJ}/\textsc{PA-MPJPE}, \textsc{AUCJ}; and surface equivalents
+\textsc{MPVPE}, \textsc{RRV}, \textsc{PAV}, \textsc{AUCV} over 0--50\,mm),
+object pose accuracy (\textsc{ADD} / \textsc{ADD-S} on YCB~\cite{calli2015ycb}
+meshes), physical plausibility (Penetration Depth, \textsc{PD}), and dense
+contact classification metrics (Precision, Recall, F1-Score, IoU~\cite{jung2026contact}).}
+
+\subsection{Loss Function Formulations}
+\todo{Francesco: Review standard supervision and regularization terms across
+the literature: 3D/2D joint and mesh regression losses, antipodal-safe or
+geodesic rotation losses, transformed point-cloud (\textsc{ADD}-aligned) losses,
+relative hand-object translation consistency, physical contact/repulsion terms
+\cite{hasson2019obman,ilic2026egophi}, and imbalance-aware contact losses such
+as weighted BCE, Focal, and Dice loss~\cite{jung2026contact}.}
