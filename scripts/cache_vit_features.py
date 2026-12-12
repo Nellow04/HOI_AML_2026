@@ -1,8 +1,8 @@
 """Wave 2 (Nello): Pre-extract & cache frozen HaMeR ViT-H features for ultra-fast head/loss ablations.
 
-Consumes the locked `HaMeRWrapper.extract_vit_features(image)` contract from Francesco's
+Consumes the locked `HaMeRWrapper.extract_vit_features(image)` contract from Riccardo's
 `models/hamer_wrapper.py` and saves pooled (N, C) float16 embeddings (+ optional spatial grids)
-per split so Alessio & Riccardo can iterate over 50+ head/loss configurations in ~2 min/run.
+per split so Alessio & Francesco can iterate over 50+ head/loss configurations in ~2 min/run.
 
 Usage (once `models/hamer_wrapper.py` is merged onto `dev`):
     python scripts/cache_vit_features.py \
@@ -64,7 +64,7 @@ def main() -> None:
         from models.hamer_wrapper import HaMeRWrapper
     except ImportError as exc:
         raise ImportError(
-            "models/hamer_wrapper.py (Track 2 — Francesco) is required before caching ViT-H features."
+            "models/hamer_wrapper.py (Track 2 — Riccardo) is required before caching ViT-H features."
         ) from exc
 
     wrapper = HaMeRWrapper(
