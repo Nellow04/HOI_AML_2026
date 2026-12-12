@@ -151,6 +151,7 @@ def test_hamer_eval_yaml_overrides_base_cleanly() -> None:
     assert cfg["hamer"]["gradient_checkpointing"] is True
     assert cfg["hamer"]["finetune_mode"] == "partial_vit"
     assert cfg["wandb"]["run_prefix"] == "p2_hamer_"
+    assert cfg["wandb"]["entity"] == "nello-politecnico-di-torino"
     assert cfg["checkpointing"]["keep_best_metric"] == "val/mpvpe"
     assert cfg["selected_profile"] == "colab_t4"
     # Inherited base.yaml keys stay intact
@@ -185,8 +186,29 @@ def test_eval_hamer_loader_and_save_preds_contract() -> None:
         collect_preds=True,
     )
 
-    for key in ("MPVPE", "RRV", "PAV", "AUCV", "MPJPE", "RRJ", "PAJ", "AUCJ"):
+    for key in (
+        "MPVPE",
+        "RRV",
+        "PAV",
+        "AUCV",
+        "MPJPE",
+        "RRJ",
+        "PAJ",
+        "AUCJ",
+        "wrist_err_x_mm",
+        "wrist_err_y_mm",
+        "wrist_err_z_mm",
+        "wrist_err_norm_mm",
+        "mpvpe_right",
+        "mpjpe_right",
+        "mpvpe_left",
+        "mpjpe_left",
+    ):
         assert np.isfinite(summary[key]), f"Expected finite {key}"
+    assert summary["num_right"] == 3.0
+    assert summary["num_left"] == 3.0
+    diag_str = eval_mod.format_hand_diagnostics_summary(summary)
+    assert "|dz|=" in diag_str and "Right (n=3)" in diag_str and "Left (n=3)" in diag_str
     assert np.isnan(summary["ADD"])
     assert np.isnan(summary["PD"])
     assert summary["num_samples"] == 6.0
