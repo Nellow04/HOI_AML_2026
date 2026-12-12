@@ -357,6 +357,68 @@ def save_qualitative_predictions(
 # Core Evaluation Loops
 # ==============================================================================
 
+def _accumulate_hand_diagnostics(
+    acc: HOIMetricAccumulator,
+    is_left_flags: List[int],
+    wrist_abs_errs_mm: List[np.ndarray],
+) -> Dict[str, float]:
+    """Compute report-ready error breakdown: wrist |dx|, |dy|, |dz| (depth) & right vs. left hands."""
+    diag: Dict[str, float] = {}
+    if wrist_abs_errs_mm:
+        xyz = np.stack(wrist_abs_errs_mm, axis=0)  # (N, 3) mm
+        diag["wrist_err_x_mm"] = float(xyz[:, 0].mean())
+        diag["wrist_err_y_mm"] = float(xyz[:, 1].mean())
+        diag["wrist_err_z_mm"] = float(xyz[:, 2].mean())
+        diag["wrist_err_norm_mm"] = float(np.linalg.norm(xyz, axis=-1).mean())
+    else:
+        for k in ("wrist_err_x_mm", "wrist_err_y_mm", "wrist_err_z_mm", "wrist_err_norm_mm"):
+            diag[k] = float("nan")
+
+    flags = np.asarray(is_left_flags, dtype=np.int64)
+    mpvpe_arr = np.asarray(acc.mpvpe, dtype=np.float64)
+    mpjpe_arr = np.asarray(acc.mpjpe, dtype=np.float64)
+    rrj_arr = np.asarray(acc.rrj, dtype=np.float64)
+    paj_arr = np.asarray(acc.paj, dtype=np.float64)
+
+    for side_name, side_val in (("right", 0), ("left", 1)):
+        mask = flags == side_val
+        cnt = int(mask.sum())
+        diag[f"num_{side_name}"] = float(cnt)
+        if cnt > 0:
+            diag[f"mpvpe_{side_name}"] = float(mpvpe_arr[mask].mean())
+            diag[f"mpjpe_{side_name}"] = float(mpjpe_arr[mask].mean())
+            diag[f"rrj_{side_name}"] = float(rrj_arr[mask].mean())
+            diag[f"paj_{side_name}"] = float(paj_arr[mask].mean())
+        else:
+            for m in ("mpvpe", "mpjpe", "rrj", "paj"):
+                diag[f"{m}_{side_name}"] = float("nan")
+    return diag
+
+
+def format_hand_diagnostics_summary(summary: Mapping[str, float]) -> str:
+    """Format a compact report-ready summary of wrist XYZ depth error and right-vs-left parity."""
+    lines: List[str] = []
+    if "wrist_err_z_mm" in summary and np.isfinite(summary["wrist_err_z_mm"]):
+        lines.append(
+            f"[Diagnostics — Wrist |dx|,|dy|,|dz|] "
+            f"|dx|={summary['wrist_err_x_mm']:.2f} mm | "
+            f"|dy|={summary['wrist_err_y_mm']:.2f} mm | "
+            f"|dz|={summary['wrist_err_z_mm']:.2f} mm (depth) | "
+            f"||dt||={summary['wrist_err_norm_mm']:.2f} mm"
+        )
+    if "num_right" in summary and "num_left" in summary:
+        lines.append(
+            f"[Diagnostics — Handedness] "
+            f"Right (n={int(summary['num_right'])}): MPVPE={_fmt(summary.get('mpvpe_right'))}, "
+            f"MPJPE={_fmt(summary.get('mpjpe_right'))}, RRJ={_fmt(summary.get('rrj_right'))}, "
+            f"PAJ={_fmt(summary.get('paj_right'))} mm | "
+            f"Left (n={int(summary['num_left'])}): MPVPE={_fmt(summary.get('mpvpe_left'))}, "
+            f"MPJPE={_fmt(summary.get('mpjpe_left'))}, RRJ={_fmt(summary.get('rrj_left'))}, "
+            f"PAJ={_fmt(summary.get('paj_left'))} mm"
+        )
+    return "\n".join(lines)
+
+
 @torch.no_grad()
 def evaluate_hamer_loader(
     model: torch.nn.Module,
@@ -369,9 +431,11 @@ def evaluate_hamer_loader(
     max_batches: int | None = None,
     desc: str = "Evaluating HaMeR",
 ) -> Tuple[Dict[str, float], Optional[Dict[str, np.ndarray]]]:
-    """Run HaMeR hand evaluation over a DataLoader and accumulate all 8 hand metrics."""
+    """Run HaMeR hand evaluation over a DataLoader and accumulate all 8 hand metrics + diagnostics."""
     model.eval()
     acc = HOIMetricAccumulator()
+    is_left_flags: List[int] = []
+    wrist_abs_errs_mm: List[np.ndarray] = []
 
     row_id_list: List[np.ndarray] = []
     pred_v_list: List[np.ndarray] = []
@@ -403,10 +467,13 @@ def evaluate_hamer_loader(
             batch["is_left_hand"],
         )
         gt_joints = batch["hand_joints_3d"].detach().cpu().numpy().astype(np.float32)
+        is_left_np = batch["is_left_hand"].detach().cpu().numpy().reshape(-1).astype(np.int64)
 
         bsz = pred_verts.shape[0]
         for i in range(bsz):
             acc.update_hand(pred_verts[i], gt_verts[i], pred_joints[i], gt_joints[i], m_to_mm=True)
+            is_left_flags.append(int(is_left_np[i]))
+            wrist_abs_errs_mm.append(np.abs(pred_joints[i, 0] - gt_joints[i, 0]) * 1000.0)
 
         if collect_preds:
             row_id_list.append(batch["row_id"].detach().cpu().numpy().astype(np.int64))
@@ -418,6 +485,7 @@ def evaluate_hamer_loader(
             obj_t_list.append(batch["obj_trans"].detach().cpu().numpy().astype(np.float32))
 
     summary = acc.summarize()
+    summary.update(_accumulate_hand_diagnostics(acc, is_left_flags, wrist_abs_errs_mm))
     preds_bundle: Optional[Dict[str, np.ndarray]] = None
     if collect_preds and row_id_list:
         n_total = len(acc.mpjpe)
@@ -455,6 +523,8 @@ def evaluate_hoi_loader(
     """Run full HOI evaluation (10 metrics: 8 hand + ADD + PD) over a DataLoader."""
     model.eval()
     acc = HOIMetricAccumulator()
+    is_left_flags: List[int] = []
+    wrist_abs_errs_mm: List[np.ndarray] = []
 
     row_id_list: List[np.ndarray] = []
     pred_v_list: List[np.ndarray] = []
@@ -511,11 +581,14 @@ def evaluate_hoi_loader(
         gt_R_batch = batch["obj_rotmat"].detach().cpu().numpy().astype(np.float32)
         gt_t_batch = batch["obj_trans"].detach().cpu().numpy().astype(np.float32)
         obj_ids = batch["obj_id"].detach().cpu().numpy().astype(np.int64)
+        is_left_np = batch["is_left_hand"].detach().cpu().numpy().reshape(-1).astype(np.int64)
 
         bsz = pred_verts.shape[0]
         for i in range(bsz):
             ycb_id = int(obj_ids[i])
             acc.update_hand(pred_verts[i], gt_verts[i], pred_joints[i], gt_joints[i], m_to_mm=True)
+            is_left_flags.append(int(is_left_np[i]))
+            wrist_abs_errs_mm.append(np.abs(pred_joints[i, 0] - gt_joints[i, 0]) * 1000.0)
             pts = model_cache.get_surface_points(ycb_id)
             obj_mesh = None if skip_pd else model_cache.get_mesh(ycb_id)
             use_sym = bool(symmetric_add and (ycb_id in YCB_SYMMETRIC_IDS))
@@ -540,6 +613,7 @@ def evaluate_hoi_loader(
             pred_t_list.append(pred_t_batch)
 
     summary = acc.summarize()
+    summary.update(_accumulate_hand_diagnostics(acc, is_left_flags, wrist_abs_errs_mm))
     preds_bundle: Optional[Dict[str, np.ndarray]] = None
     if collect_preds and row_id_list:
         n_total = len(acc.mpjpe)
@@ -907,6 +981,9 @@ def main() -> None:
             f"\n[Supplementary PA-AUC] AUCV_PA={summary['AUCV_PA']:.4f} | "
             f"AUCJ_PA={summary['AUCJ_PA']:.4f} | num_samples={int(summary['num_samples'])}"
         )
+    diag_str = format_hand_diagnostics_summary(summary)
+    if diag_str:
+        print(diag_str)
     for name, tex_str in tables_tex.items():
         print(f"\n=== {name.upper()} (LaTeX — split={args.split}) ===\n{tex_str}")
 

@@ -59,4 +59,5 @@ checkpointing:
 wandb:
   enabled: true
   project: "hoi-aml-2026"
+  entity: "nello-politecnico-di-torino"
   run_prefix: "p2_hamer_"

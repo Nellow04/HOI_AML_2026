@@ -151,7 +151,7 @@ Running everything smoothly on Google Colab across 4 teammates requires 4 engine
 
 - [x] **0.1 `.gitignore` created** (`Docs/dataset/`, `dataset/`, `checkpoints/`, `*.tar.gz`, `*.pth`, API keys safely excluded).
 - [x] **0.2 Lab 3 repository skeleton & Colab-first configs created** (`configs/base.yaml`, `utils/config.py`, `utils/seed.py`, `scripts/check_env.py`, `train.py`, `eval.py`, `requirements.txt`, `README.md`).
-- [x] **0.3 Shared Google Drive folder (`HOI_AML_2026/`) created & populated** (`20200709-subject-01.tar.gz`, `calibration.tar.gz`, `models.tar.gz`, `MANO_RIGHT.pkl`, `MANO_LEFT.pkl`; HaMeR checkpoint to be added in Wave 2 for Part 2).
+- [x] **0.3 Shared Google Drive folder (`HOI_AML_2026/`) created & populated** (`20200709-subject-01.tar.gz`, `calibration.tar.gz`, `models.tar.gz`, `MANO_RIGHT.pkl`, `MANO_LEFT.pkl`, and pretrained `hamer_ckpt/` + `hamer_ft_best.pth`).
 - [x] **0.4 `notebooks/colab_runner.ipynb` created & verified on Colab T4** (now defaults to `USE_COMPACT_CROPS = True` for ~20s session startup!).
 - [x] **0.5 Shared Weights & Biases project (`hoi-aml-2026`) created.**
 - [ ] **0.6 Bring remaining open questions (`Docs/TA_QUESTIONS.md`)** to Wednesday's TA meeting / Discord.
@@ -178,11 +178,18 @@ Running everything smoothly on Google Colab across 4 teammates requires 4 engine
 
 ---
 
-### PHASE 2 — HaMeR Benchmark on DexYCB (`Table 1`) *(Mandatory Part 2)*
+### PHASE 2 — HaMeR Benchmark on DexYCB (`Table 1`) *(Wave 2 Validation COMPLETE — Test Set Held for Wave 3!)*
 
-- [ ] **2.1 `HaMeR-pretrained` Evaluation (`eval.py`):** run pretrained HaMeR on our unseen Val/Test crops, map crop camera translation back to DexYCB full-image camera space via intrinsics $K$, un-flip left hands, and compute all 8 hand metrics -> **Table 1 (Row 1)** & **Table 2 (Row 1)**.
-- [ ] **2.2 `HaMeR` Trained on DexYCB (`train.py` on Colab T4 16 GB):** train/fine-tune HaMeR on our 80% train split (`fp16` + gradient checkpointing + Drive checkpointing + W&B), select best checkpoint on the 10% unseen Val split, and evaluate once on the 10% unseen Test split -> **Table 1 (Row 2)**.
-- [ ] **2.3 Critical Discussion:** compare `HaMeR-pretrained` (2.7M multi-dataset prior, evaluated cleanly on our `s0`-unseen test scenes!) vs. DexYCB-trained `HaMeR` (camera/domain adaptation vs. single-subject overfitting).
+**Validation Results (`3,750` `s0`-unseen frames, `5R / 5L`, Colab T4 `fp16`):**
+
+| Model (Val `s0`-unseen) | MPVPE [mm] ↓ | RRV [mm] ↓ | PAV [mm] ↓ | AUCV (0–50 mm) ↑ | MPJPE [mm] ↓ | RRJ [mm] ↓ | PAJ [mm] ↓ | AUCJ (0–50 mm) ↑ |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **HaMeR-pretrained** | `45.28` | **`7.60`** | **`3.97`** | `0.34` | `45.32` | **`7.91`** | **`4.17`** | `0.34` |
+| **HaMeR (FT, ep 5)** | **`24.74`** | `9.79` | `4.27` | **`0.60`** | **`24.86`** | `10.14` | `4.48` | **`0.59`** |
+
+- [x] **2.1 `HaMeR-pretrained` Evaluation (`models/hamer_wrapper.py`, `eval.py`, `configs/hamer_eval.yaml`):** standalone chumpy/yacs-free ViT-H + Transformer Decoder + MANO wrapper (26/26 unit tests passing) evaluated on all `3,750` unseen Val frames (`AUCV_PA = 0.9205`, `AUCJ_PA = 0.9166`), verifying exact calibrated crop→full-image mapping and left-hand 3D un-flip (`16` GT-vs-Pred qualitative panels saved).
+- [x] **2.2 `HaMeR` Fine-Tuned on DexYCB (`models/hamer_trainer.py`, `train.py --task hamer` on Colab T4 16 GB):** fine-tuned last 4 ViT-H blocks + full Transformer Decoder (`118.21M / 670.41M` params, `fp16` AMP + gradient checkpointing, `grad_accum=2`, 5 epochs, W&B run `p2_hamer_partial_vit4_ep5`). Saved best checkpoint to `MyDrive/HOI_AML_2026/checkpoints/hamer_ft_best.pth`: cuts global error by **-45.4% MPVPE (`45.28 → 24.74 mm`) / -45.1% MPJPE (`45.32 → 24.86 mm`)** and boosts **AUCV (`0.34 → 0.60`) / AUCJ (`0.34 → 0.59`)**.
+- [ ] **2.3 Single Final Test Evaluation & Critical Discussion (Wave 3):** run `--split test` **once** for both rows of **Table 1** (and Row 1 of **Table 2**) and write Report Section 3 analyzing the domain-adaptation vs. multi-dataset-prior trade-off (`MPVPE`/`MPJPE`/`AUC` gains vs. slight `RRV`/`PAV` specialization on Subject-01).
 
 ---
 
@@ -293,20 +300,20 @@ Only **two lightweight sync gates** exist across the entire project — and neit
 
 #### 2. Riccardo — HaMeR Benchmark & Evaluation Lead
 - **Git Branch:** `feat/part2-hamer` | **W&B Run Prefix:** `p2_hamer_`
-- **Owned Files:** `models/hamer_wrapper.py`, `eval.py`, `utils/metrics.py`, `utils/geometry.py`, `configs/hamer_eval.yaml`.
+- **Owned Files:** `models/hamer_wrapper.py`, `models/hamer_trainer.py`, `eval.py`, `utils/metrics.py`, `utils/geometry.py`, `configs/hamer_eval.yaml`.
 - **Exact To-Do List:**
-  1. **Wave 1 (Zero waiting on Gate 1):**
-     - Integrate the official HaMeR architecture (`ViT-H` backbone + Transformer Decoder + MANO) inside `models/hamer_wrapper.py`, exposing both `extract_vit_features(image)` (needed by Alessio's `HOINet`) and `predict_hand(...)`.
-     - Implement exact weak-perspective crop camera → DexYCB full-image camera space conversion using intrinsics $K$, plus horizontal flip / 3D un-flip for left-hand sequences.
-     - Wire `eval.py` to `DexYCBHOIDataset` + `HOIMetricAccumulator` so running `--task hamer_pretrained`, `hamer`, `hoi`, or `contact` automatically prints formatted Markdown/LaTeX tables.
-     - Verify end-to-end shapes and metric outputs on synthetic dummy batches before Gate 1 opens.
-  2. **Wave 2 (After Gate 1):**
-     - Evaluate `HaMeR-pretrained` on the 10 unseen **Validation** scenes (sanity-check `PAV`/`PAJ` and global translation conversion).
-     - Fine-tune / train `HaMeR` on the 80% DexYCB training split on Colab T4 (`fp16` + gradient checkpointing + `--resume` to Drive + W&B), following TA guidance from `Docs/TA_QUESTIONS.md` #4–#5.
-     - Compare `HaMeR-pretrained` vs. DexYCB-trained `HaMeR` on Validation and track all runs in W&B.
+  1. **Wave 1 *(COMPLETE & MERGED onto `dev`)*:**
+     - [x] Integrated official HaMeR (`ViT-H` backbone + Transformer Decoder + chumpy-free MANO) in `models/hamer_wrapper.py`, exposing `extract_vit_features(image)` and `predict_hand(...)`.
+     - [x] Implemented calibrated weak-perspective crop → DexYCB full-image camera mapping (`K`, `crop_meta`) and exact left-hand 3D un-flip (verified by analytical round-trip unit tests).
+     - [x] Wired `eval.py` to `DexYCBHOIDataset` + `HOIMetricAccumulator` (`hamer_pretrained`, `hamer`, lazy `hoi` & `contact`, Markdown + LaTeX tables, `--save-preds`, wrist XYZ & R/L diagnostics).
+     - [x] Verified end-to-end with 26/26 passing unit tests (`tests/test_part2_hamer.py`, `tests/test_part2_eval_train.py`, `tests/test_phase1.py`).
+  2. **Wave 2 *(Validation COMPLETE — `hamer_ft_best.pth` on shared Drive)*:**
+     - [x] Evaluated `HaMeR-pretrained` on all 10 unseen **Validation** scenes (`3,750` frames): `MPVPE=45.28`, `RRV=7.60`, `PAV=3.97`, `AUCV=0.34`, `MPJPE=45.32`, `RRJ=7.91`, `PAJ=4.17`, `AUCJ=0.34`.
+     - [x] Fine-tuned `HaMeR` (`partial_vit`, last 4 ViT blocks + decoder, `fp16` + grad checkpointing, W&B `p2_hamer_partial_vit4_ep5`) on Colab T4 → `hamer_ft_best.pth`: `MPVPE=24.74`, `RRV=9.79`, `PAV=4.27`, `AUCV=0.60`, `MPJPE=24.86`, `RRJ=10.14`, `PAJ=4.48`, `AUCJ=0.59`.
+     - [ ] Run `eval.py --task hamer --split val --save-preds` on `hamer_ft_best.pth` for full R/L + wrist XYZ diagnostics and Fig. 4 qualitative panels *(optional: low-LR / `decoder_only` Val ablation)*.
   3. **Wave 3 & Report:**
-     - Run the **single final Test Set evaluation** for both rows of **Table 1** (and Row 1 of **Table 2**).
-     - Write **Report Section 3 (HaMeR Benchmark on DexYCB)** — analyzing generalization vs. domain adaptation and the significance of our `s0`-unseen evaluation split.
+     - [ ] Run the **single final Test Set evaluation** (`--split test`) for both rows of **Table 1** (and Row 1 of **Table 2**).
+     - [ ] Write **Report Section 3 (HaMeR Benchmark on DexYCB)** — analyzing generalization vs. domain adaptation and the significance of our `s0`-unseen evaluation split.
 
 ---
 
