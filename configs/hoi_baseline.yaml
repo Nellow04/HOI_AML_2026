@@ -1,0 +1,60 @@
+# ==============================================================================
+# Part 3 — HOI Baseline MVP Configuration (`hoi_mvp.pth`)
+# ==============================================================================
+# Inherits paths, dataset splits, augmentations, and hardware profiles from
+# `configs/base.yaml`. Implements the specification baseline (Eq. 1 MSE loss,
+# direct translation, direct unit quaternion) to immediately unblock Track 4
+# (`ContactNet`) and establish our reference row before Improved ablations.
+
+experiment:
+  name: "p3_hoi_mvp_baseline"
+  seed: 42
+
+dataset:
+  # Keep camera-space left/right geometry un-flipped so 3-arg `eval.py --task hoi`
+  # (`model(images, crop_meta, obj_class_idx)`) matches `train.py` identically.
+  canonical_right_hand: false
+
+model:
+  backbone_type: "hamer"          # Frozen HaMeR ViT-H (or auto-skipped with --cached-features-dir)
+  backbone_dim: 1280
+  proj_hidden_dim: 1024
+  head_hidden_dim: 512
+  obj_emb_dim: 64
+  use_hand_side_emb: false
+  dropout: 0.1
+  use_crop_meta: false            # MVP baseline: pure crop visual features (no CLIFF conditioning)
+  use_cliff_trans: false          # MVP baseline: direct camera translation regression
+  obj_trans_mode: "direct"        # MVP baseline: direct 3D object translation
+  obj_rot_mode: "quat"            # MVP baseline: direct normalized unit quaternion
+  default_depth_m: 0.65
+  joints_source: "rel_head"       # Matches `eval.py` (`hand_joints_3d_rel + wrist_mano`)
+
+loss:
+  coord_loss_type: "mse"          # Pure MSE across 3D parameters & coordinates (spec Eq. 1)
+  rot_loss_type: "mse"
+  w_mano_pose: 1.0
+  w_mano_trans: 50.0              # Meter^2 scaling (~0.05^2 = 2.5e-3) balanced against pose radians^2
+  w_mesh_verts: 50.0
+  w_mano_joints: 50.0
+  w_joints_rel: 50.0
+  w_obj_trans: 50.0
+  w_obj_rot: 1.0
+  w_rel_trans: 50.0
+  w_obj_points_add: 0.0           # Disabled in MVP baseline
+  w_reproj_2d: 0.0                # Disabled in MVP baseline
+  w_penetration: 0.0              # Disabled in MVP baseline
+
+training:
+  epochs: 30
+  lr: 3.0e-4
+  min_lr: 1.0e-6
+  weight_decay: 1.0e-4
+  warmup_epochs: 2
+  grad_clip_norm: 1.0
+  eval_pd_every: 5                # Compute CPU trimesh PD every 5 epochs + final epoch
+  checkpoint_prefix: "hoi_mvp"    # Saves `hoi_mvp_last.pth` & `hoi_mvp.pth` to OUTPUT_DIR
+
+checkpointing:
+  save_every_epoch: true
+  keep_best_metric: "val/mpvpe"

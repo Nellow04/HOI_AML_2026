@@ -46,7 +46,7 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--unfreeze-last-n-blocks", type=int, default=None, help="(task=hamer) ViT tail blocks.")
     parser.add_argument("--drop-path-rate", type=float, default=None, help="(task=hamer) ViT DropPath rate for FT.")
-    parser.add_argument("--ckpt-prefix", type=str, default=None, help="(task=hamer) Checkpoint filename prefix.")
+    parser.add_argument("--ckpt-prefix", type=str, default=None, help="Optional checkpoint filename prefix.")
     parser.add_argument("--epochs", type=int, default=None, help="Optional epoch count override.")
     parser.add_argument("--batch-size", type=int, default=None, help="Optional train batch size override.")
     parser.add_argument("--grad-accum-steps", type=int, default=None, help="Optional gradient accumulation override.")
@@ -54,6 +54,13 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--lr-backbone", type=float, default=None, help="(task=hamer) Backbone LR override.")
     parser.add_argument("--max-train-batches", type=int, default=None, help="Optional cap on train batches (smoke test).")
     parser.add_argument("--max-val-batches", type=int, default=None, help="Optional cap on val batches (smoke test).")
+    parser.add_argument("--crops-dir", type=str, default=None, help="(task=hoi) Optional compact crops_pack directory.")
+    parser.add_argument(
+        "--cached-features-dir",
+        type=str,
+        default=None,
+        help="(task=hoi) Optional directory containing `vit_pooled_{train,val}.npz` from scripts/cache_vit_features.py.",
+    )
     return parser.parse_args()
 
 
@@ -81,6 +88,10 @@ def main() -> None:
 
         ft_mode = args.finetune_mode or cfg.get("hamer", {}).get("finetune_mode", "partial_vit")
         run_name = ensure_p2_wandb_run_name(run_name, finetune_mode=ft_mode, seed=seed)
+    elif args.task == "hoi":
+        run_name = run_name or cfg.get("experiment", {}).get("name", "p3_hoi")
+        if not run_name.startswith("p3_hoi_"):
+            run_name = f"p3_hoi_{run_name}"
 
     run = init_wandb(cfg, run_name=run_name, enabled=not args.no_wandb, offline=args.wandb_offline)
     try:
@@ -110,9 +121,23 @@ def main() -> None:
                 f"[train.py] HaMeR fine-tuning complete | best_metric={result['best_metric']:.3f} | "
                 f"best_ckpt={result['best_ckpt_path']}"
             )
+        elif args.task == "hoi":
+            from models.hoi_trainer import train_hoi_from_config
+
+            result = train_hoi_from_config(
+                cfg=cfg,
+                args=args,
+                device=device,
+                amp_dtype=amp_dtype,
+                wandb_run=run,
+            )
+            print(
+                f"[train.py] HOINet training complete | best_metric={result['best_metric']:.3f} | "
+                f"best_ckpt={result['best_ckpt_path']}"
+            )
         else:
             raise NotImplementedError(
-                f"Training loop for task '{args.task}' will be implemented in Phases 3-4."
+                f"Training loop for task '{args.task}' will be implemented in Phase 4 (`feat/part4-contact`)."
             )
     finally:
         if run is not None:
