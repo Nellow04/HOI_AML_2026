@@ -1,0 +1,62 @@
+# ==============================================================================
+# Part 2 — HaMeR Evaluation & Fine-Tuning Config (Override on configs/base.yaml)
+# ==============================================================================
+# Usage:
+#   # Part 2A: Evaluate pretrained HaMeR on unseen Val split (NEVER test in Wave 2!)
+#   python eval.py --task hamer_pretrained --config configs/hamer_eval.yaml --split val --profile colab_t4
+#
+#   # Part 2B: Fine-tune HaMeR on DexYCB (Colab T4 16 GB safe: fp16 + grad checkpointing)
+#   python train.py --task hamer --config configs/hamer_eval.yaml --profile colab_t4
+
+experiment:
+  name: "p2_hamer_dexycb"
+  seed: 42
+
+dataset:
+  canonical_right_hand: true            # REQUIRED for HaMeR (left-hand crops flipped horizontally)
+  index_path: "${DEXYCB_INDEX_PATH:-}"
+  contact_maps_path: "${CONTACT_MAPS_PATH:-}"
+
+hamer:
+  # Fine-tuning scope options for Colab T4 (16 GB VRAM):
+  #   - "partial_vit" (default): freeze early ViT blocks, unfreeze last N blocks + full MANO decoder (~6-7 GB VRAM)
+  #   - "decoder_only":          freeze entire ViT-H backbone, fine-tune MANO decoder only (~3 GB VRAM)
+  #   - "full":                  unfreeze full ViT-H + decoder (use colab_pro or small batch + grad_accum)
+  finetune_mode: "partial_vit"
+  unfreeze_last_n_blocks: 4
+  gradient_checkpointing: true          # Cuts ViT activation memory dramatically on Colab T4
+  strict_load: true
+
+training:
+  epochs: 10
+  batch_size: 16                        # Overrides profile batch_size for ViT-H VRAM safety on T4 16 GB
+  grad_accum_steps: 2                   # Effective batch size = 32
+  lr_head: 1.0e-4                       # Learning rate for MANOTransformerDecoderHead
+  lr_backbone: 1.0e-5                   # Lower LR for unfrozen ViT-H layers
+  weight_decay: 1.0e-4
+  warmup_epochs: 1
+  min_lr_ratio: 0.05
+  grad_clip_norm: 1.0
+  log_every_steps: 50
+  ckpt_prefix: "hamer_ft"               # Writes hamer_ft_last.pth & hamer_ft_best.pth to OUTPUT_DIR
+  loss_weights:
+    joints_3d_cam: 1.0                  # Global camera-space 3D joints (MPJPE / AUCJ)
+    joints_3d_rel: 2.0                  # Wrist-relative 3D joints (RRJ / PAJ)
+    verts_3d_cam: 1.0                   # Global camera-space 3D mesh vertices (MPVPE / AUCV)
+    verts_3d_rel: 2.0                   # Wrist-relative 3D mesh vertices (RRV / PAV)
+    joints_2d: 0.5                      # Calibrated 2D reprojection through real K
+    betas: 0.001                        # Mild shape regularization toward Subject-01 betas
+
+evaluation:
+  pd_mode: "max"                        # Max interpenetration depth per frame (0 if non-penetrating)
+  symmetric_add: false                  # Standard ADD across all YCB objects (set true for ADD-S on symmetric IDs)
+  contact_threshold: 0.5                # Decision threshold tau for Part 4 ContactNet
+
+checkpointing:
+  save_every_epoch: true
+  keep_best_metric: "val/mpvpe"
+
+wandb:
+  enabled: true
+  project: "hoi-aml-2026"
+  run_prefix: "p2_hamer_"
