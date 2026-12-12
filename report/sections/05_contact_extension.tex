@@ -1,0 +1,66 @@
+% ==============================================================================
+% Section 5: Extension — Contact Pose Estimation (ContactNet)
+% Owner: Francesco (Track 4)
+% Status: SCAFFOLD READY (Phase 1 contact-map stats pre-filled)
+% ==============================================================================
+\section{Extension: Contact Pose Estimation (\textsc{ContactNet})}
+\label{sec:contact}
+
+\subsection{Ground-Truth Contact Map Generation}
+To supervise dense hand-object contact estimation directly from RGB inputs, we
+reuse the per-vertex contact maps computed in Phase~1
+(Section~\ref{sec:dataset}). For each valid frame, every MANO hand mesh vertex
+$\mathbf{v}_i \in \mathbb{R}^3$ ($i \in \{1,\dots,778\}$) is transformed into
+the canonical coordinate frame of the active grasped YCB object
+(Eq.~\ref{eq:hand_to_obj}), and its Euclidean distance $d_i$ to the 4{,}096-point
+canonical object surface is queried via a \texttt{cKDTree}. Vertices satisfying
+$d_i \le 5.0$\,mm are labeled as active contact ($c_i = 1$). Across all
+$37{,}781$ valid frames, only $10.55\%$ of hand vertices are positive on
+average, motivating imbalance-aware training objectives~\cite{jung2026contact}.
+
+\subsection{\textsc{ContactNet} Architecture}
+\todo{Francesco: Describe \textsc{ContactNet} (\texttt{models/contact\_net.py}):
+frozen pretrained \textsc{HOINet} backbone and pose heads, lightweight MLP
+contact head taking the 512D shared latent representation (and optional object
+category embedding / predicted relative pose) and outputting 778 per-vertex
+contact logits.}
+
+\begin{figure}[t]
+  \centering
+  \maybeincludegraphics[width=\linewidth]{figures/fig5_contact_architecture.png}{Architecture diagram of ContactNet (frozen HOINet -> shared latent 512D -> MLP Contact Head -> 778 vertex logits)}
+  \caption{Architecture diagram of \textsc{ContactNet} attached on top of the
+           frozen \textsc{HOINet} shared representation.}
+  \label{fig:contact_architecture}
+\end{figure}
+
+\subsection{Class-Imbalance Study and Quantitative Results}
+\todo{Francesco: Report the Validation ablation comparing vanilla
+\texttt{BCEWithLogitsLoss}, class-weighted BCE (\texttt{pos\_weight}), and
+\texttt{Focal + Dice Loss} inspired by~\cite{jung2026contact}, together with
+decision threshold $\tau$ tuning on Val. Then populate Table~\ref{tab:contact_table3}
+with the final Wave~3 Test Set metrics and render Figure~\ref{fig:contact_maps}.}
+
+\begin{table}[t]
+  \centering
+  \caption{Table~3: \textsc{ContactNet} per-vertex binary contact classification
+           performance on the held-out DexYCB Test split (\todo{fill Wave~3 Test
+           numbers from \texttt{eval.py --task contact --split test}}).}
+  \label{tab:contact_table3}
+  \small
+  \begin{tabularx}{\linewidth}{Xcccc}
+    \toprule
+    \textbf{Model} & \textbf{Precision} & \textbf{Recall} & \textbf{F1-Score} & \textbf{IoU} \\
+    \midrule
+    ContactNet & \tbd & \tbd & \tbd & \tbd \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\begin{figure*}[t]
+  \centering
+  \maybeincludegraphics[width=0.95\linewidth]{figures/fig5_contact_maps.png}{Export from Drive: scripts/visualize\_contacts.py (RGB + 3D MANO hand contact heatmap: GT vs. Predicted contacts)}
+  \caption{Qualitative dense hand contact estimation results (Figure~5 style):
+           predicted vs.\ ground-truth per-vertex contact maps on the 778-vertex
+           MANO hand mesh.}
+  \label{fig:contact_maps}
+\end{figure*}

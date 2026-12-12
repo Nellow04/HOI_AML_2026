@@ -1,0 +1,58 @@
+% ==============================================================================
+% Section 3: HaMeR Benchmark on DexYCB — Owner: Riccardo (Track 2)
+% Status: SCAFFOLD READY (Validation numbers logged; replace Table 1 with Wave 3 Test)
+% ==============================================================================
+\section{HaMeR Benchmark on DexYCB}
+\label{sec:hamer_benchmark}
+
+\subsection{Standalone HaMeR Wrapper and Calibrated Camera Mapping}
+\todo{Riccardo: Briefly describe the standalone pure-PyTorch HaMeR~\cite{pavlakos2024hamer}
+implementation (\texttt{ViT-H/16}~\cite{dosovitskiy2021vit} backbone + 6-layer
+MANO Transformer Decoder + chumpy-free \texttt{smplx.MANOLayer}), the native
+$256 \times 192$ central crop, calibrated weak-perspective crop-to-full-image
+DexYCB camera conversion using $\mathbf{K}$ and $\mathbf{m}_{\text{crop}}$, and
+exact 3D $X$-axis un-flipping for left-hand sequences.}
+
+\subsection{Fine-Tuning Strategy on DexYCB}
+\todo{Riccardo: Describe the Part~2B fine-tuning setup on Colab T4
+(\texttt{partial\_vit}: last 4 ViT-H blocks + full Transformer Decoder,
+$118.21\text{M} / 670.41\text{M}$ trainable parameters, \texttt{fp16} AMP +
+gradient checkpointing, \texttt{HaMeRFineTuneLoss} supervising global/relative
+3D joints and vertices + calibrated 2D reprojection + mild $\bm{\beta}$
+regularization, AdamW with differential learning rates and warmup-cosine schedule).}
+
+\subsection{Quantitative Comparison and Critical Analysis}
+\todo{Riccardo: Replace the placeholder entries in Table~\ref{tab:hamer_table1}
+with the single final Wave~3 \textbf{Test Set} evaluation (\texttt{--split test},
+3{,}552 \texttt{s0}-unseen frames). For reference, Validation results
+(3{,}750 \texttt{s0}-unseen frames) are:
+\textbf{HaMeR-pretrained}: MPVPE=45.28, RRV=7.60, PAV=3.97, AUCV=0.34,
+MPJPE=45.32, RRJ=7.91, PAJ=4.17, AUCJ=0.34;
+\textbf{HaMeR (FT, ep~5)}: MPVPE=24.74 (-45.4\%), RRV=9.79, PAV=4.27, AUCV=0.60,
+MPJPE=24.86 (-45.1\%), RRJ=10.14, PAJ=4.48, AUCJ=0.59.}
+
+\begin{table*}[t]
+  \centering
+  \caption{Table~1: HaMeR~\cite{pavlakos2024hamer} performance comparison on our
+           held-out \texttt{s0}-unseen DexYCB Test split (\todo{insert final
+           Wave~3 Test numbers from \texttt{eval.py --split test}}).}
+  \label{tab:hamer_table1}
+  \small
+  \begin{tabular}{lcccccccc}
+    \toprule
+    \textbf{Model} & \textbf{MPVPE} & \textbf{RRV} & \textbf{PAV} & \textbf{AUCV} & \textbf{MPJPE} & \textbf{RRJ} & \textbf{PAJ} & \textbf{AUCJ} \\
+                   & [mm] $\downarrow$ & [mm] $\downarrow$ & [mm] $\downarrow$ & (0--50\,mm) $\uparrow$ & [mm] $\downarrow$ & [mm] $\downarrow$ & [mm] $\downarrow$ & (0--50\,mm) $\uparrow$ \\
+    \midrule
+    HaMeR-pretrained & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd \\
+    HaMeR (fine-tuned) & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd \\
+    \bottomrule
+  \end{tabular}
+\end{table*}
+
+\todo{Riccardo: Discuss the key advantages and trade-offs between
+\textbf{HaMeR-pretrained} (strong multi-dataset articulated pose prior yielding
+very low \textsc{RRV}/\textsc{PAV}, but weak-perspective global depth bias in
+camera $Z$) and \textbf{fine-tuned HaMeR} (dramatic reduction in global
+translation/depth error \textsc{MPVPE}/\textsc{MPJPE} and strong \textsc{AUC}
+gain, vs.\ mild specialization on a single subject), backed by wrist
+$|dx|,|dy|,|dz|$ and Right-vs-Left error diagnostics.}

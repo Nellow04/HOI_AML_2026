@@ -1,0 +1,115 @@
+\documentclass[10pt,twocolumn,a4paper]{article}
+
+% ==============================================================================
+% Packages (100% Overleaf & standard TeX Live compatible — zero custom .cls)
+% ==============================================================================
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{newtxtext,newtxmath}
+\usepackage{microtype}
+\usepackage[margin=1.8cm,top=2.0cm,bottom=2.0cm]{geometry}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage{amsmath}
+\usepackage{bm}
+\usepackage{xcolor}
+\usepackage{subcaption}
+\usepackage{enumitem}
+\usepackage{titlesec}
+\usepackage{cite}
+\usepackage[
+  colorlinks=true,
+  linkcolor=blue!60!black,
+  citecolor=green!45!black,
+  urlcolor=blue!60!black
+]{hyperref}
+
+% ==============================================================================
+% Clean Conference-Style Typography & Helper Macros
+% ==============================================================================
+\setlength{\columnsep}{0.65cm}
+\titlespacing*{\section}{0pt}{10pt plus 2pt minus 2pt}{4pt plus 1pt}
+\titlespacing*{\subsection}{0pt}{8pt plus 2pt minus 1pt}{3pt plus 1pt}
+\titlespacing*{\subsubsection}{0pt}{6pt plus 1pt minus 1pt}{2pt}
+
+\newcommand{\todo}[1]{\textcolor{red!75!black}{\textbf{[TODO: #1]}}}
+\newcommand{\tbd}{\textcolor{gray}{\textit{TBD}}}
+
+% Safe figure include: renders the real image when present in `report/figures/`,
+% or a clean framed placeholder box so Overleaf always compiles with zero errors.
+\newcommand{\maybeincludegraphics}[3][width=\linewidth]{%
+  \IfFileExists{#2}{%
+    \includegraphics[#1]{#2}%
+  }{%
+    \fbox{%
+      \begin{minipage}[c][3.2cm][c]{0.94\linewidth}
+        \centering\small\color{black!65}
+        \textbf{Placeholder Figure}\\[4pt]
+        \texttt{#2}\\[4pt]
+        \footnotesize\textit{#3}
+      \end{minipage}%
+    }%
+  }%
+}
+
+% ==============================================================================
+% Title & Authors
+% ==============================================================================
+\title{\textbf{Estimating Poses of Hands Interacting with Objects Using Transformers}\\[4pt]
+\large Advanced Machine Learning Project Report (A.Y. 2026--2027)}
+
+\author{
+  Nello [Surname] \quad
+  Riccardo [Surname] \quad
+  Alessio [Surname] \quad
+  Francesco [Surname]\\[3pt]
+  \small Politecnico di Torino --- Teaching Assistant: Stephany Ortu\~{n}o\\
+  \small Repository: \url{https://github.com/Nellow04/HOI_AML_2026}
+}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+% ==============================================================================
+% Abstract (Finalize in Wave 3 once all Test Set tables are complete)
+% ==============================================================================
+\begin{abstract}
+Monocular 3D Hand-Object Interaction (HOI) pose estimation from RGB images is
+challenging due to mutual hand-object occlusions, depth ambiguities, and the
+need for physically plausible contact without interpenetration. In this project,
+we build a complete, reproducible PyTorch pipeline on the 10\% DexYCB
+Subject-01 benchmark extending the Transformer-based hand reconstruction model
+HaMeR. First, we design a leakage-free, HaMeR-unseen 80/10/10 sequence split
+with active-contact filtering ($\le 5$\,mm 3D mesh distance), in-frame
+visibility checks, verified MANO ground-truth kinematics, and extended
+pose-safe data augmentations. Second, we benchmark both pretrained and
+DexYCB fine-tuned HaMeR models, analyzing the trade-off between global depth
+adaptation and multi-dataset articulated pose priors. Third, we extend HaMeR's
+frozen ViT-H backbone into a multi-task HOI pose estimator jointly predicting
+3D hand meshes, relative hand joints, and 6D object poses. Finally, we attach
+a lightweight \textsc{ContactNet} head to predict dense 778-vertex hand contact
+maps while explicitly addressing severe vertex-level class imbalance
+($10.55\%$ positive ratio). \todo{Add final Test Set headline numbers in Wave 3.}
+\end{abstract}
+
+% ==============================================================================
+% Modular Sections (One file per track to eliminate merge conflicts)
+% ==============================================================================
+\input{sections/01_introduction}
+\input{sections/02_dataset}
+\input{sections/03_hamer_benchmark}
+\input{sections/04_hoi_model}
+\input{sections/05_contact_extension}
+\input{sections/06_conclusions}
+
+% ==============================================================================
+% Bibliography
+% ==============================================================================
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+
+\end{document}
