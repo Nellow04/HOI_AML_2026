@@ -281,11 +281,23 @@ def test_freeze_backbone_keeps_eval_and_supports_unfreeze_and_grad_checkpointing
     assert wrapper.backbone.patch_embed.proj.weight.grad is not None
     assert torch.isfinite(wrapper.backbone.patch_embed.proj.weight.grad).all()
 
-    # Partial unfreezing: only last 1 block + last_norm trainable
+    # Partial unfreezing: only last 1 block + last_norm trainable; frozen prefix stays in eval()
     wrapper.set_backbone_frozen(True, unfreeze_last_n_blocks=1)
+    wrapper.train()
+    assert not wrapper.backbone.patch_embed.training
+    assert not wrapper.backbone.blocks[0].training
+    assert wrapper.backbone.blocks[-1].training
     assert all(not p.requires_grad for p in wrapper.backbone.blocks[0].parameters())
     assert all(p.requires_grad for p in wrapper.backbone.blocks[-1].parameters())
     assert all(p.requires_grad for p in wrapper.backbone.last_norm.parameters())
+
+    # Verify partial_vit + gradient checkpointing skips frozen DropPath and backprops cleanly into tail block
+    wrapper.zero_grad(set_to_none=True)
+    out_partial = wrapper.predict_hand(x, crop_meta, K, is_left)
+    out_partial["pred_hand_verts"].pow(2).mean().backward()
+    assert wrapper.backbone.blocks[0].attn.qkv.weight.grad is None
+    assert wrapper.backbone.blocks[-1].attn.qkv.weight.grad is not None
+    assert torch.isfinite(wrapper.backbone.blocks[-1].attn.qkv.weight.grad).all()
 
 
 # ==============================================================================

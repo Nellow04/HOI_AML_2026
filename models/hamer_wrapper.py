@@ -22,6 +22,7 @@ Locked interface contracts honored for Tracks 1-4:
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import pickle
 import types
@@ -520,27 +521,38 @@ class HaMeRViT(nn.Module):
 
     def forward_features(self, x: torch.Tensor) -> torch.Tensor:
         B = x.shape[0]
-        x, (hp, wp) = self.patch_embed(x)
+        embed_frozen = (
+            not x.requires_grad
+            and not any(p.requires_grad for p in self.patch_embed.parameters())
+            and (self.pos_embed is None or not self.pos_embed.requires_grad)
+        )
+        embed_ctx = torch.no_grad() if embed_frozen else contextlib.nullcontext()
+        with embed_ctx:
+            x, (hp, wp) = self.patch_embed(x)
 
-        if self.pos_embed is not None:
-            pos_patch = self.pos_embed[:, 1:]
-            if pos_patch.shape[1] != hp * wp:
-                ori_h, ori_w = self.patch_embed.patch_shape
-                pos_patch = (
-                    F.interpolate(
-                        pos_patch.reshape(1, ori_h, ori_w, -1).permute(0, 3, 1, 2),
-                        size=(hp, wp),
-                        mode="bicubic",
-                        align_corners=False,
+            if self.pos_embed is not None:
+                pos_patch = self.pos_embed[:, 1:]
+                if pos_patch.shape[1] != hp * wp:
+                    ori_h, ori_w = self.patch_embed.patch_shape
+                    pos_patch = (
+                        F.interpolate(
+                            pos_patch.reshape(1, ori_h, ori_w, -1).permute(0, 3, 1, 2),
+                            size=(hp, wp),
+                            mode="bicubic",
+                            align_corners=False,
+                        )
+                        .permute(0, 2, 3, 1)
+                        .reshape(1, hp * wp, -1)
                     )
-                    .permute(0, 2, 3, 1)
-                    .reshape(1, hp * wp, -1)
-                )
-            x = x + pos_patch + self.pos_embed[:, :1]
+                x = x + pos_patch + self.pos_embed[:, :1]
 
         for blk in self.blocks:
-            if self.use_checkpoint and self.training and torch.is_grad_enabled():
+            blk_trainable = any(p.requires_grad for p in blk.parameters())
+            if self.use_checkpoint and blk.training and blk_trainable and torch.is_grad_enabled():
                 x = grad_checkpoint.checkpoint(blk, x, use_reentrant=False)
+            elif not blk_trainable and not x.requires_grad:
+                with torch.no_grad():
+                    x = blk(x)
             else:
                 x = blk(x)
 
@@ -1087,6 +1099,8 @@ class HaMeRWrapper(nn.Module):
         super().__init__()
         self._target_device = torch.device(device)
         self.freeze_backbone = bool(freeze_backbone)
+        self._freeze_patch_embed = bool(freeze_backbone)
+        self._num_frozen_vit_blocks = 0
         self.focal_length = HAMER_DEFAULT_FOCAL_LENGTH
         self.image_size = HAMER_IMAGE_SIZE
 
@@ -1208,21 +1222,33 @@ class HaMeRWrapper(nn.Module):
 
     def set_backbone_frozen(self, frozen: bool = True, unfreeze_last_n_blocks: int = 0) -> None:
         """Freeze or selectively unfreeze the ViT-H backbone (for Part 2B & Part 3)."""
+        n_blocks = len(self.backbone.blocks)
         self.freeze_backbone = bool(frozen) and (unfreeze_last_n_blocks <= 0)
         if frozen and unfreeze_last_n_blocks <= 0:
+            self._freeze_patch_embed = True
+            self._num_frozen_vit_blocks = n_blocks
             self.backbone.eval()
             for p in self.backbone.parameters():
                 p.requires_grad_(False)
         elif frozen and unfreeze_last_n_blocks > 0:
             # Partial unfreezing: freeze patch_embed, pos_embed, and earlier blocks; unfreeze tail + last_norm
+            n_unfreeze = min(int(unfreeze_last_n_blocks), n_blocks)
+            self._freeze_patch_embed = True
+            self._num_frozen_vit_blocks = n_blocks - n_unfreeze
             for p in self.backbone.parameters():
                 p.requires_grad_(False)
-            for blk in self.backbone.blocks[-unfreeze_last_n_blocks:]:
+            for blk in self.backbone.blocks[-n_unfreeze:]:
                 for p in blk.parameters():
                     p.requires_grad_(True)
             for p in self.backbone.last_norm.parameters():
                 p.requires_grad_(True)
+            # Keep frozen prefix in `.eval()` so DropPath(0.55) does not inject noise into frozen blocks
+            self.backbone.patch_embed.eval()
+            for blk in self.backbone.blocks[: self._num_frozen_vit_blocks]:
+                blk.eval()
         else:
+            self._freeze_patch_embed = False
+            self._num_frozen_vit_blocks = 0
             for p in self.backbone.parameters():
                 p.requires_grad_(True)
 
@@ -1231,10 +1257,15 @@ class HaMeRWrapper(nn.Module):
         self.backbone.use_checkpoint = bool(enabled)
 
     def train(self, mode: bool = True) -> "HaMeRWrapper":
-        """Override `train()` so a frozen ViT backbone stays in `.eval()` (no DropPath noise)."""
+        """Override `train()` so frozen ViT blocks stay in `.eval()` (no DropPath noise)."""
         super().train(mode)
         if self.freeze_backbone:
             self.backbone.eval()
+        else:
+            if self._freeze_patch_embed:
+                self.backbone.patch_embed.eval()
+            for blk in self.backbone.blocks[: self._num_frozen_vit_blocks]:
+                blk.eval()
         if self.mano is not None:
             self.mano.eval()
         return self

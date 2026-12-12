@@ -117,5 +117,5 @@ checkpointing:
 wandb:
   enabled: true
   project: "hoi-aml-2026"
-  entity: null                        # Set to your shared W&B team name when ready
+  entity: "nello-politecnico-di-torino"
   mode: "online"

@@ -32,3 +32,6 @@ einops>=0.7.0
 # Experiment tracking (Lab 3 & Lab 5 standard)
 wandb>=0.16.0
 psutil>=5.9
+
+# Testing
+pytest>=8.0
