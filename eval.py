@@ -21,6 +21,7 @@ Usage examples:
 from __future__ import annotations
 
 import argparse
+import inspect
 import json
 import os
 import sys
@@ -637,6 +638,14 @@ def evaluate_hoi_loader(
 
 
 @torch.no_grad()
+def _accepts_kwarg(model: torch.nn.Module, name: str) -> bool:
+    try:
+        params = inspect.signature(model.forward).parameters
+    except (TypeError, ValueError):
+        return False
+    return name in params or any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values())
+
+
 def evaluate_contact_loader(
     model: torch.nn.Module,
     loader: DataLoader,
@@ -668,9 +677,14 @@ def evaluate_contact_loader(
         crop_meta = batch["crop_meta"].to(device, non_blocking=True)
         obj_class_idx = batch["obj_class_idx"].to(device, non_blocking=True)
 
+        # Same inputs as training (contact_trainer passes `is_left_hand` to the frozen HOINet)
+        side_kw = {}
+        if "is_left_hand" in batch and _accepts_kwarg(model, "is_left_hand"):
+            side_kw["is_left_hand"] = batch["is_left_hand"].to(device, non_blocking=True)
+
         with torch.amp.autocast(device_type=device.type, dtype=amp_dtype, enabled=amp_dtype is not None):
             try:
-                out = model(images, crop_meta, obj_class_idx)
+                out = model(images, crop_meta, obj_class_idx, **side_kw)
             except TypeError:
                 out = model(images, crop_meta)
 
@@ -750,6 +764,10 @@ def _load_contact_model_lazy(
             "models/contact_net.py (Track 4 — Francesco) is not available on this branch yet. "
             "Merge Francesco's Part 4 branch before running `--task contact`."
         ) from exc
+
+    if hasattr(contact_mod, "load_contact_model_from_checkpoint"):
+        # Head architecture + frozen HOINet path are read from the checkpoint's `meta.contact_cfg`
+        return contact_mod.load_contact_model_from_checkpoint(cfg, checkpoint_path, device=device)
 
     ckpt = torch.load(checkpoint_path, map_location="cpu", weights_only=False)
     if hasattr(contact_mod, "build_contact_model"):
