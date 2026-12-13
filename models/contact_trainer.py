@@ -6,7 +6,7 @@ Standalone entrypoint (does not touch Track 3's `train.py`):
         --hoi-checkpoint /content/drive/MyDrive/HOI_AML_2026/checkpoints/hoi_mvp.pth \
         --loss-type weighted_bce --run-name wbce
 
-`train_contact(cfg, args)` can also be called from `train.py --task contact` with the same args.
+`train_contact(cfg, args)` is the programmatic entry point (any namespace with the same attrs).
 
 Design notes
 ------------
@@ -462,6 +462,23 @@ def _apply_cli_overrides(cfg: Dict[str, Any], args: Any) -> Dict[str, Any]:
     return cfg
 
 
+def feature_cache_tag(
+    hoi_ckpt: str | Path | None,
+    index_path: str | Path | None,
+    contact_maps_path: str | Path | None,
+    canonical_right_hand: bool,
+    max_batches: int | None,
+) -> str:
+    """Cache file stem: HOINet name + mtime (an overwritten hoi_mvp.pth never reuses stale features),
+    plus a short hash of the data sources, hand canonicalization and smoke-test batch cap."""
+    import hashlib
+
+    base = f"{Path(str(hoi_ckpt)).stem}_{int(Path(str(hoi_ckpt)).stat().st_mtime)}" if hoi_ckpt else "untrained_hoi"
+    key = "|".join(str(x) for x in (index_path, contact_maps_path, bool(canonical_right_hand), max_batches))
+    smoke = f"_smoke{int(max_batches)}" if max_batches else ""
+    return f"{base}_{hashlib.sha1(key.encode()).hexdigest()[:8]}{smoke}"
+
+
 def _resolve_pos_weight(contact_cfg: Mapping[str, Any], train_masks: torch.Tensor | None) -> float | torch.Tensor | None:
     if contact_cfg.get("loss_type") != "weighted_bce":
         return None
@@ -537,11 +554,9 @@ def train_contact(cfg: Dict[str, Any], args: Any) -> Dict[str, Any]:
     if use_cache:
         cache_dir = Path(contact_cfg.get("feature_cache_dir") or (Path(paths["output_dir"]) / "contact" / "feature_cache"))
         cache_dir.mkdir(parents=True, exist_ok=True)
-        # Cache key = HOINet checkpoint name + mtime, so an overwritten hoi_mvp.pth never reuses stale features
-        tag = f"{Path(str(hoi_ckpt)).stem}_{int(Path(str(hoi_ckpt)).stat().st_mtime)}" if hoi_ckpt else "untrained_hoi"
         caches = {}
         for split_name, cap in (("train", max_tr), ("val", max_va)):
-            cpath = cache_dir / f"{tag}_{split_name}{'_smoke' if cap else ''}.pt"
+            cpath = cache_dir / f"{feature_cache_tag(hoi_ckpt, index_path, cm_path, canonical, cap)}_{split_name}.pt"
             if cpath.exists():
                 caches[split_name] = torch.load(str(cpath), map_location="cpu", weights_only=False)
                 print(f"[contact] Loaded feature cache {cpath}")
@@ -569,6 +584,7 @@ def train_contact(cfg: Dict[str, Any], args: Any) -> Dict[str, Any]:
     ckpt_dir = Path(paths["output_dir"]) / str(contact_cfg.get("ckpt_subdir", "contact")) / run_name
     meta = {
         "run_name": run_name, "git_commit": _git_hash(), "hoi_checkpoint": str(hoi_ckpt),
+        "hoi_checkpoint_mtime": int(Path(str(hoi_ckpt)).stat().st_mtime) if hoi_ckpt else None,
         "contact_cfg": {k: v for k, v in contact_cfg.items()}, "seed": seed,
     }
     run = init_wandb(cfg, run_name=run_name, enabled=not getattr(args, "no_wandb", False),

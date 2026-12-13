@@ -175,7 +175,7 @@ class ContactNet(nn.Module):
         """Run the frozen HOINet; returns `shared_feat (B, 512)` and optionally `geo_feat (B, 7+P)`.
 
         `is_left_hand` is forwarded to `HOINet.forward` when given (needed if the HOINet uses a
-        hand-side embedding); `eval.py` calls the 3-argument form, which matches HOINet's default.
+        hand-side embedding). Training and `eval.py` both pass it whenever the batch carries it.
         """
         if self.hoi_net is None:
             raise RuntimeError("ContactNet was built without `hoi_net`: use `forward_from_features(...)`.")
@@ -232,9 +232,11 @@ class ContactNet(nn.Module):
         image: torch.Tensor,
         crop_meta: torch.Tensor,
         obj_class_idx: torch.Tensor | None = None,
+        is_left_hand: torch.Tensor | None = None,
     ) -> torch.Tensor:
         """Per-vertex contact probabilities `sigmoid(contact_logits)` (B, 778)."""
-        return torch.sigmoid(self.forward(image, crop_meta, obj_class_idx)["contact_logits"].float())
+        out = self.forward(image, crop_meta, obj_class_idx, is_left_hand=is_left_hand)
+        return torch.sigmoid(out["contact_logits"].float())
 
 
 # ==============================================================================
@@ -474,3 +476,68 @@ def build_contact_model(
         hoi_net = load_frozen_hoi_net(cfg, contact_cfg.get("hoi_checkpoint"), device=device)
     model = ContactNet(hoi_net, **contact_net_kwargs_from_cfg(contact_cfg))
     return model.to(device)
+
+
+# ==============================================================================
+# Rebuild a trained ContactNet from its own checkpoint (used by eval.py --task contact)
+# ==============================================================================
+
+# `contact:` keys that change the head's architecture: they must come from the checkpoint,
+# not from the YAML, or a variant trained with e.g. `--use-rel-pose` cannot be reloaded.
+ARCH_CONTACT_KEYS = (
+    "latent_dim", "use_obj_embedding", "obj_emb_dim", "use_rel_pose",
+    "mano_pose_dim", "rel_pose_proj_dim", "head", "contact_prior",
+)
+
+
+def contact_cfg_from_checkpoint(cfg: Mapping[str, Any], ckpt: Any) -> Dict[str, Any]:
+    """Copy of `cfg` whose `contact:` architecture keys (and `hoi_checkpoint`) match `ckpt["meta"]`.
+
+    The HOINet path stored at training time wins when that file exists; otherwise the configured
+    one is kept and a warning is emitted, since the head would then sit on different features.
+    """
+    out = dict(cfg)
+    contact_cfg = dict(cfg.get("contact", {}) or {})
+    meta = ckpt.get("meta", {}) if isinstance(ckpt, Mapping) else {}
+    saved = meta.get("contact_cfg", {}) if isinstance(meta, Mapping) else {}
+    if isinstance(saved, Mapping):
+        for k in ARCH_CONTACT_KEYS:
+            if k in saved:
+                contact_cfg[k] = saved[k]
+
+    trained_hoi = meta.get("hoi_checkpoint") if isinstance(meta, Mapping) else None
+    configured_hoi = contact_cfg.get("hoi_checkpoint")
+    if trained_hoi and str(trained_hoi) not in ("None", ""):
+        if Path(str(trained_hoi)).exists():
+            if configured_hoi and str(configured_hoi) != str(trained_hoi):
+                warnings.warn(
+                    f"[ContactNet] Using the HOINet the head was trained on ({trained_hoi}) instead of "
+                    f"the configured one ({configured_hoi})."
+                )
+            contact_cfg["hoi_checkpoint"] = str(trained_hoi)
+            saved_mtime = meta.get("hoi_checkpoint_mtime")
+            if saved_mtime is not None and int(Path(str(trained_hoi)).stat().st_mtime) != int(saved_mtime):
+                warnings.warn(
+                    f"[ContactNet] {trained_hoi} was modified after this head was trained: "
+                    "contact metrics may be computed on different HOINet features."
+                )
+        else:
+            warnings.warn(
+                f"[ContactNet] HOINet used in training ({trained_hoi}) not found; falling back to "
+                f"{configured_hoi}. Make sure it is the same checkpoint."
+            )
+    out["contact"] = contact_cfg
+    return out
+
+
+def load_contact_model_from_checkpoint(
+    cfg: Mapping[str, Any],
+    checkpoint_path: str | Path,
+    device: torch.device | str = "cpu",
+    hoi_net: nn.Module | None = None,
+) -> ContactNet:
+    """Build `ContactNet` with the architecture stored in a `contact_*.pth` and load its head (strict)."""
+    ckpt = torch.load(str(checkpoint_path), map_location="cpu", weights_only=False)
+    model = build_contact_model(contact_cfg_from_checkpoint(cfg, ckpt), device=device, hoi_net=hoi_net)
+    model.load_trainable_state_dict(_extract_state_dict(ckpt), strict=True)
+    return model.to(device).eval()

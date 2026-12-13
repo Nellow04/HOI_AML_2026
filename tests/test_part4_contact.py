@@ -99,6 +99,14 @@ def _dummy_batch(b: int = B, seed: int = 0) -> dict:
     }
 
 
+def _patch_hoi_module(monkeypatch, fake) -> None:
+    """Replace `models.hoi_net` everywhere `from models import hoi_net` can find it (works with Track 3 merged)."""
+    import models
+
+    monkeypatch.setitem(sys.modules, "models.hoi_net", fake)
+    monkeypatch.setattr(models, "hoi_net", fake, raising=False)
+
+
 class _DummyContactDataset(Dataset):
     def __init__(self, n: int = 12, seed: int = 0) -> None:
         self.items = [{k: v[0] for k, v in _dummy_batch(1, seed=seed + i).items()} for i in range(n)]
@@ -223,7 +231,7 @@ def test_load_frozen_hoi_net_uses_checkpoint_model_cfg(tmp_path, monkeypatch):
         seen["attach_mano"] = attach_mano
         return MockHOINet()
 
-    monkeypatch.setitem(sys.modules, "models.hoi_net", types.SimpleNamespace(build_hoi_model=fake_build_hoi_model))
+    _patch_hoi_module(monkeypatch, types.SimpleNamespace(build_hoi_model=fake_build_hoi_model))
     ref = MockHOINet()
     ckpt_path = tmp_path / "hoi_best.pth"
     torch.save({"model_state_dict": ref.state_dict(),
@@ -476,3 +484,95 @@ def test_visualize_contacts_demo_cli(tmp_path):
 
     main(["--mode", "demo", "--out-dir", str(tmp_path), "--dpi", "60"])
     assert (tmp_path / "fig5_demo.png").exists()
+
+
+# ------------------------------------------------------------------------------
+# Regression tests: eval.py / train.py integration
+# ------------------------------------------------------------------------------
+
+def _fake_hoi_module(monkeypatch):
+    import types
+
+    built = []
+
+    def fake_build_hoi_model(cfg, device="cpu", attach_mano=True):
+        m = MockHOINet()
+        built.append(m)
+        return m
+
+    _patch_hoi_module(monkeypatch, types.SimpleNamespace(build_hoi_model=fake_build_hoi_model))
+    return built
+
+
+def _save_head_ckpt(path, model, meta):
+    from models.contact_trainer import build_warmup_cosine_scheduler, save_contact_checkpoint
+
+    opt = torch.optim.AdamW(model.trainable_parameters(), lr=1e-3)
+    save_contact_checkpoint(
+        path, model, opt, build_warmup_cosine_scheduler(opt, 2), torch.amp.GradScaler("cpu", enabled=False),
+        epoch=0, global_step=1, best_metric=0.5, best_threshold=0.4, meta=meta,
+    )
+
+
+def test_eval_loads_ablation_head_from_checkpoint_meta(tmp_path, monkeypatch):
+    """A head trained with --use-obj-embedding --use-rel-pose must reload with the default YAML config."""
+    eval_mod = pytest.importorskip("eval")
+    built = _fake_hoi_module(monkeypatch)
+    hoi_path = tmp_path / "hoi_mvp.pth"
+    ref_hoi = MockHOINet()
+    torch.save({"model_state_dict": ref_hoi.state_dict()}, hoi_path)
+
+    contact_cfg = {"use_obj_embedding": True, "use_rel_pose": True, "head": {"hidden_dims": [64]}}
+    from models.contact_net import contact_net_kwargs_from_cfg
+
+    trained = ContactNet(ref_hoi, **contact_net_kwargs_from_cfg(contact_cfg))
+    ckpt_path = tmp_path / "contact_best.pth"
+    _save_head_ckpt(ckpt_path, trained, {
+        "contact_cfg": contact_cfg, "hoi_checkpoint": str(hoi_path),
+        "hoi_checkpoint_mtime": int(hoi_path.stat().st_mtime),
+    })
+
+    cfg = {"contact": {"hoi_checkpoint": str(tmp_path / "other_hoi.pth")}}  # YAML defaults: no emb, no rel-pose
+    with pytest.warns(UserWarning, match="trained on"):
+        model = eval_mod._load_contact_model_lazy(cfg, str(ckpt_path), torch.device("cpu"))
+    assert model.use_obj_embedding and model.use_rel_pose and len(built) == 1
+
+    trained.eval()
+    batch = _dummy_batch()
+    args = (batch["image"], batch["crop_meta"], batch["obj_class_idx"])
+    assert torch.allclose(model(*args)["contact_logits"], trained(*args)["contact_logits"], atol=1e-6)
+
+
+def test_contact_cfg_from_checkpoint_keeps_cfg_without_meta():
+    from models.contact_net import contact_cfg_from_checkpoint
+
+    cfg = {"contact": {"use_rel_pose": False, "hoi_checkpoint": "x.pth"}}
+    out = contact_cfg_from_checkpoint(cfg, {"model_state_dict": {}})
+    assert out["contact"] == cfg["contact"] and out is not cfg
+
+
+def test_eval_contact_loader_forwards_is_left_hand():
+    eval_mod = pytest.importorskip("eval")
+    hoi = MockHOINet()
+    model = ContactNet(hoi, use_rel_pose=True)
+    eval_mod.evaluate_contact_loader(model, DataLoader(_DummyContactDataset(4), batch_size=4), torch.device("cpu"))
+    assert hoi.last_is_left_hand is not None and hoi.last_is_left_hand.shape == (4,)
+
+
+def test_feature_cache_tag_depends_on_data_and_cap(tmp_path):
+    from models.contact_trainer import feature_cache_tag
+
+    hoi = tmp_path / "hoi_mvp.pth"
+    hoi.write_bytes(b"x")
+    base = feature_cache_tag(hoi, "a.parquet", "c.npz", False, None)
+    assert base.startswith("hoi_mvp_") and "_smoke" not in base
+    assert base == feature_cache_tag(hoi, "a.parquet", "c.npz", False, None)
+    others = {
+        feature_cache_tag(hoi, "b.parquet", "c.npz", False, None),
+        feature_cache_tag(hoi, "a.parquet", "c.npz", True, None),
+        feature_cache_tag(hoi, "a.parquet", "c.npz", False, 2),
+        feature_cache_tag(hoi, "a.parquet", "c.npz", False, 5),
+    }
+    assert base not in others and len(others) == 4
+    assert feature_cache_tag(None, "a", "c", False, None).startswith("untrained_hoi_")
+
