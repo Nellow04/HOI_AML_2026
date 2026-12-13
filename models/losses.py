@@ -255,7 +255,8 @@ class HOIMultiTaskLoss(nn.Module):
         # Object-size-invariant interior guard: vertex is closer to centroid than its nearest surface point
         inside_hull = (hv - obj_center).norm(dim=-1) < (nearest_pts - obj_center).norm(dim=-1)
         pen = F.relu(signed_in - self.penetration_margin_m) * inside_hull.float()
-        return pen.pow(2).mean()
+        # Mean L1 penetration depth in meters (same unit scale as ADD / SmoothL1 coordinate terms)
+        return pen.mean()
 
     def forward(
         self,

@@ -379,6 +379,21 @@ class TestTrainingAndCheckpointResume(unittest.TestCase):
         self.assertEqual(preds["pred_hand_joints"].shape, (4, 21, 3))
         self.assertEqual(preds["pred_obj_rotmat"].shape, (4, 3, 3))
 
+    def test_nan_loss_guard_raises_floating_point_error(self) -> None:
+        from models.hoi_trainer import build_optimizer_and_scheduler, train_one_epoch
+
+        cfg = load_config("configs/hoi_baseline.yaml", profile="cpu_debug")
+        model = build_hoi_model(cfg, device="cpu", use_mock_backbone=True, use_mock_mano=True)
+        opt, _ = build_optimizer_and_scheduler(model, cfg, total_epochs=1)
+        loader = DataLoader(_SyntheticHOIDataset(2), batch_size=2)
+
+        class _NaNCriterion(torch.nn.Module):
+            def forward(self, preds, batch):
+                return preds["mano_pose"].sum() * float("nan"), {"total": float("nan")}
+
+        with self.assertRaises(FloatingPointError):
+            train_one_epoch(model, _NaNCriterion(), loader, opt, None, torch.device("cpu"), None)
+
 
 if __name__ == "__main__":
     unittest.main()

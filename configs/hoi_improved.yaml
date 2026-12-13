@@ -48,7 +48,7 @@ loss:
   num_obj_points: 256
   use_symmetric_adds: false       # Matches standard Table 2 ADD (set true for ADD-S ablation)
   w_reproj_2d: 5.0                # 2D image-plane consistency via camera intrinsics K
-  w_penetration: 2.0              # Mild anti-interpenetration penalty (target PD < 2.0 mm)
+  w_penetration: 25.0             # Mild L1 penetration penalty in meters (target PD < 2.0 mm)
   penetration_margin_m: 0.002
 
 training:

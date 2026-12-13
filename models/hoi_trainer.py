@@ -27,18 +27,89 @@ _FROZEN_CKPT_PREFIXES = ("encoder.backbone.", "mano_layer.")
 
 
 class CachedFeatureDataset(Dataset):
-    """Wraps `DexYCBHOIDataset` to attach pre-extracted frozen ViT-H features by `row_id`."""
+    """Wraps `DexYCBHOIDataset` to attach pre-extracted frozen ViT-H features by `row_id`.
+
+    When wrapping `DexYCBHOIDataset`, bypasses JPEG decoding & image transforms completely
+    (since `HOINet` consumes `cached_vit_feat` directly), giving ~5-10x faster Colab epochs
+    without modifying `data/dexycb_dataset.py`.
+    """
 
     def __init__(self, base_dataset: Dataset, npz_path: Path | str) -> None:
         self.base_dataset = base_dataset
-        data = np.load(str(npz_path))
-        self.features = data["features"]  # (N, 1280) float16
-        self.row_to_idx = {int(rid): i for i, rid in enumerate(data["row_ids"].astype(np.int64))}
+        with np.load(str(npz_path)) as data:
+            self.features = np.array(data["features"])  # (N, 1280) float16
+            row_ids = np.array(data["row_ids"], dtype=np.int64)
+        self.row_to_idx = {int(rid): i for i, rid in enumerate(row_ids)}
+        self._fast_dexycb = all(
+            hasattr(base_dataset, attr)
+            for attr in ("records", "_get_intrinsics", "_get_betas", "dexycb_dir", "crops_dir", "img_w", "img_h", "canonical_right_hand")
+        )
 
     def __len__(self) -> int:
         return len(self.base_dataset)
 
+    def _getitem_fast_dexycb(self, idx: int) -> Dict[str, Any]:
+        import pandas as pd
+        from data.transforms import build_crop_meta
+        from utils.geometry import rotmat_to_quat_np
+
+        ds = self.base_dataset
+        row = ds.records.iloc[idx]
+        rid = int(row["row_id"])
+        if rid not in self.row_to_idx:
+            raise KeyError(f"row_id={rid} missing from cached ViT features archive.")
+
+        is_left = str(row["mano_side"]) == "left"
+        flip_h = bool(ds.canonical_right_hand) and is_left
+        K = ds._get_intrinsics(str(row["serial"]))
+        betas = ds._get_betas(str(row["mano_calib"]))
+        crop_meta = build_crop_meta(
+            float(row["bbox_cx"]), float(row["bbox_cy"]), float(row["bbox_size"]),
+            K, ds.img_w, ds.img_h, flipped=flip_h,
+        )
+
+        if ds.crops_dir is not None and "label_npz_rel_path" in row and pd.notna(row["label_npz_rel_path"]):
+            label_path = ds.crops_dir / str(row["label_npz_rel_path"])
+        else:
+            label_path = ds.dexycb_dir / str(row["label_rel_path"])
+
+        with np.load(str(label_path)) as labels:
+            joint_3d = labels["joint_3d"].reshape(21, 3).astype(np.float32)
+            joint_2d = labels["joint_2d"].reshape(21, 2).astype(np.float32)
+            pose_m = labels["pose_m"].reshape(51).astype(np.float32)
+            pose_y_all = labels["pose_y"]
+
+        active_idx = int(row["ycb_grasp_ind"])
+        pose_y_active = pose_y_all[active_idx].astype(np.float32) if pose_y_all.ndim == 3 else pose_y_all.astype(np.float32)
+        obj_R, obj_t = pose_y_active[:, :3], pose_y_active[:, 3]
+        obj_quat = rotmat_to_quat_np(obj_R, canonical_positive_w=True)
+
+        hand_wrist = joint_3d[0]
+        active_ycb_id = int(row["active_ycb_id"])
+        return {
+            "image": torch.empty(0),
+            "cached_vit_feat": torch.from_numpy(self.features[self.row_to_idx[rid]].astype(np.float32)),
+            "crop_meta": torch.from_numpy(crop_meta),
+            "intrinsics": torch.from_numpy(K.copy()),
+            "hand_joints_3d": torch.from_numpy(joint_3d),
+            "hand_joints_3d_rel": torch.from_numpy((joint_3d - hand_wrist.reshape(1, 3)).astype(np.float32)),
+            "hand_joints_2d": torch.from_numpy(joint_2d),
+            "mano_pose": torch.from_numpy(pose_m[:48].copy()),
+            "mano_trans": torch.from_numpy(pose_m[48:51].copy()),
+            "mano_betas": torch.from_numpy(betas.copy()),
+            "is_left_hand": torch.tensor(1 if is_left else 0, dtype=torch.long),
+            "obj_id": torch.tensor(active_ycb_id, dtype=torch.long),
+            "obj_class_idx": torch.tensor(active_ycb_id - 1, dtype=torch.long),
+            "obj_rotmat": torch.from_numpy(obj_R.copy()),
+            "obj_quat": torch.from_numpy(obj_quat),
+            "obj_trans": torch.from_numpy(obj_t.copy()),
+            "rel_trans": torch.from_numpy((obj_t - hand_wrist).astype(np.float32)),
+            "row_id": torch.tensor(rid, dtype=torch.long),
+        }
+
     def __getitem__(self, idx: int) -> Dict[str, Any]:
+        if self._fast_dexycb:
+            return self._getitem_fast_dexycb(idx)
         sample = self.base_dataset[idx]
         rid = int(sample["row_id"].item())
         if rid not in self.row_to_idx:
@@ -214,6 +285,8 @@ def train_one_epoch(
         with torch.amp.autocast(device_type=device.type, dtype=amp_dtype, enabled=use_amp):
             preds = _forward_batch(model, batch, device)
             total_loss, loss_dict = criterion(preds, batch)
+            if not torch.isfinite(total_loss):
+                raise FloatingPointError(f"Non-finite HOI training loss at step {step}: {loss_dict}")
             scaled = total_loss / float(grad_accum)
 
         if use_fp16_scaler and scaler is not None:

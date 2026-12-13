@@ -317,8 +317,8 @@ def test_eval_hoi_and_contact_loaders_and_lazy_imports() -> None:
     assert "F1-Score" in t3_md and "1.0000" in t3_md
     assert "ContactNet" in t3_tex
 
-    # 3) Lazy imports fail cleanly only when hoi/contact tasks are invoked before merging Tracks 3 & 4
-    with pytest.raises(ImportError, match="models/hoi_net.py"):
+    # Track 3 (models/hoi_net.py) is merged: the import succeeds and a missing checkpoint fails cleanly
+    with pytest.raises(FileNotFoundError):
         eval_mod._load_hoi_model_lazy({}, checkpoint_path="dummy.pth", device=torch.device("cpu"))
     # Track 4 (models/contact_net.py) is merged: the import succeeds and a missing checkpoint fails cleanly
     with pytest.raises(FileNotFoundError):
