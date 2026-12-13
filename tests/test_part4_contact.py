@@ -568,18 +568,3 @@ def test_feature_cache_tag_depends_on_data_and_cap(tmp_path):
     assert base not in others and len(others) == 4
     assert feature_cache_tag(None, "a", "c", False, None).startswith("untrained_hoi_")
 
-
-def test_train_py_dispatches_contact_task(monkeypatch):
-    train_mod = pytest.importorskip("train")
-    import models.contact_trainer as ct
-
-    seen = {}
-    monkeypatch.setattr(ct, "train_contact", lambda cfg, args: seen.update(cfg=cfg, args=args))
-    monkeypatch.setattr(sys, "argv", [
-        "train.py", "--task", "contact", "--config", "configs/contact_net.yaml", "--profile", "cpu_debug",
-        "--no-wandb", "--loss-type", "focal_dice", "--use-rel-pose", "--hoi-checkpoint", "h.pth",
-    ])
-    train_mod.main()
-    a = seen["args"]
-    assert a.loss_type == "focal_dice" and a.use_rel_pose is True and a.hoi_checkpoint == "h.pth"
-    assert a.use_obj_embedding is None and "contact" in seen["cfg"]

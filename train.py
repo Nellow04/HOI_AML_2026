@@ -54,19 +54,6 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--lr-backbone", type=float, default=None, help="(task=hamer) Backbone LR override.")
     parser.add_argument("--max-train-batches", type=int, default=None, help="Optional cap on train batches (smoke test).")
     parser.add_argument("--max-val-batches", type=int, default=None, help="Optional cap on val batches (smoke test).")
-    # --- task=contact (Part 4) — same flags as `python -m models.contact_trainer` ---
-    parser.add_argument("--hoi-checkpoint", type=str, default=None, help="(task=contact) Frozen HOINet weights.")
-    parser.add_argument("--contact-maps-path", type=str, default=None, help="(task=contact) contact_maps.npz.")
-    parser.add_argument("--loss-type", type=str, default=None, choices=["bce", "weighted_bce", "focal_dice"],
-                        help="(task=contact) Class-imbalance loss.")
-    parser.add_argument("--pos-weight-mode", type=str, default=None, choices=["scalar", "per_vertex"],
-                        help="(task=contact) weighted_bce pos_weight mode.")
-    parser.add_argument("--use-obj-embedding", action=argparse.BooleanOptionalAction, default=None,
-                        help="(task=contact) Concat object-class embedding.")
-    parser.add_argument("--use-rel-pose", action=argparse.BooleanOptionalAction, default=None,
-                        help="(task=contact) Concat predicted relative hand-object pose.")
-    parser.add_argument("--no-cache", action="store_true", help="(task=contact) Train on images, not cached features.")
-    parser.add_argument("--lr", type=float, default=None, help="(task=contact) Head learning rate.")
     return parser.parse_args()
 
 
@@ -87,13 +74,6 @@ def main() -> None:
         f"[train.py] task={args.task} | profile={cfg['selected_profile']} | "
         f"device={device} | amp_dtype={amp_dtype} | seed={seed} | resume={args.resume}"
     )
-
-    if args.task == "contact":
-        # contact_trainer owns its W&B run (p4_contact_* name, ablation meta) and checkpoints
-        from models.contact_trainer import train_contact
-
-        train_contact(cfg, args)
-        return
 
     run_name = args.run_name
     if args.task == "hamer":

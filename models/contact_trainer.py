@@ -6,7 +6,7 @@ Standalone entrypoint (does not touch Track 3's `train.py`):
         --hoi-checkpoint /content/drive/MyDrive/HOI_AML_2026/checkpoints/hoi_mvp.pth \
         --loss-type weighted_bce --run-name wbce
 
-`train_contact(cfg, args)` can also be called from `train.py --task contact` with the same args.
+`train_contact(cfg, args)` is the programmatic entry point (any namespace with the same attrs).
 
 Design notes
 ------------
