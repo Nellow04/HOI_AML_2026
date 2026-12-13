@@ -151,7 +151,7 @@ Running everything smoothly on Google Colab across 4 teammates requires 4 engine
 
 - [x] **0.1 `.gitignore` created** (`Docs/dataset/`, `dataset/`, `checkpoints/`, `*.tar.gz`, `*.pth`, API keys safely excluded).
 - [x] **0.2 Lab 3 repository skeleton & Colab-first configs created** (`configs/base.yaml`, `utils/config.py`, `utils/seed.py`, `scripts/check_env.py`, `train.py`, `eval.py`, `requirements.txt`, `README.md`).
-- [x] **0.3 Shared Google Drive folder (`HOI_AML_2026/`) created & populated** (`20200709-subject-01.tar.gz`, `calibration.tar.gz`, `models.tar.gz`, `MANO_RIGHT.pkl`, `MANO_LEFT.pkl`, and pretrained `hamer_ckpt/` + `hamer_ft_best.pth`).
+- [x] **0.3 Shared Google Drive folder (`HOI_AML_2026/`) created & populated** (`20200709-subject-01.tar.gz`, `calibration.tar.gz`, `models.tar.gz`, `MANO_RIGHT.pkl`, `MANO_LEFT.pkl`, and pretrained `hamer_ckpt/` + `hamer_ft_v2_best.pth`).
 - [x] **0.4 `notebooks/colab_runner.ipynb` created & verified on Colab T4** (now defaults to `USE_COMPACT_CROPS = True` for ~20s session startup!).
 - [x] **0.5 Shared Weights & Biases project (`hoi-aml-2026`) created.**
 - [ ] **0.6 Bring remaining open questions (`Docs/TA_QUESTIONS.md`)** to Wednesday's TA meeting / Discord.
@@ -185,11 +185,12 @@ Running everything smoothly on Google Colab across 4 teammates requires 4 engine
 | Model (Val `s0`-unseen) | MPVPE [mm] ↓ | RRV [mm] ↓ | PAV [mm] ↓ | AUCV (0–50 mm) ↑ | MPJPE [mm] ↓ | RRJ [mm] ↓ | PAJ [mm] ↓ | AUCJ (0–50 mm) ↑ |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | **HaMeR-pretrained** | `45.28` | **`7.60`** | **`3.97`** | `0.34` | `45.32` | **`7.91`** | **`4.17`** | `0.34` |
-| **HaMeR (FT, ep 5)** | **`24.74`** | `9.79` | `4.27` | **`0.60`** | **`24.86`** | `10.14` | `4.48` | **`0.59`** |
+| **HaMeR FT v1** *(ep 5)* | `24.74` | `9.79` | `4.27` | `0.60` | `24.86` | `10.14` | `4.48` | `0.59` |
+| **HaMeR FT v2** *(ep 4, best)* | **`24.02`** | `9.49` | `4.18` | **`0.60`** | **`24.12`** | `9.83` | `4.40` | **`0.59`** |
 
-- [x] **2.1 `HaMeR-pretrained` Evaluation (`models/hamer_wrapper.py`, `eval.py`, `configs/hamer_eval.yaml`):** standalone chumpy/yacs-free ViT-H + Transformer Decoder + MANO wrapper (26/26 unit tests passing) evaluated on all `3,750` unseen Val frames (`AUCV_PA = 0.9205`, `AUCJ_PA = 0.9166`), verifying exact calibrated crop→full-image mapping and left-hand 3D un-flip (`16` GT-vs-Pred qualitative panels saved).
-- [x] **2.2 `HaMeR` Fine-Tuned on DexYCB (`models/hamer_trainer.py`, `train.py --task hamer` on Colab T4 16 GB):** fine-tuned last 4 ViT-H blocks + full Transformer Decoder (`118.21M / 670.41M` params, `fp16` AMP + gradient checkpointing, `grad_accum=2`, 5 epochs, W&B run `p2_hamer_partial_vit4_ep5`). Saved best checkpoint to `MyDrive/HOI_AML_2026/checkpoints/hamer_ft_best.pth`: cuts global error by **-45.4% MPVPE (`45.28 → 24.74 mm`) / -45.1% MPJPE (`45.32 → 24.86 mm`)** and boosts **AUCV (`0.34 → 0.60`) / AUCJ (`0.34 → 0.59`)**.
-- [ ] **2.3 Single Final Test Evaluation & Critical Discussion (Wave 3):** run `--split test` **once** for both rows of **Table 1** (and Row 1 of **Table 2**) and write Report Section 3 analyzing the domain-adaptation vs. multi-dataset-prior trade-off (`MPVPE`/`MPJPE`/`AUC` gains vs. slight `RRV`/`PAV` specialization on Subject-01).
+- [x] **2.1 `HaMeR-pretrained` Evaluation (`models/hamer_wrapper.py`, `eval.py`, `configs/hamer_eval.yaml`):** standalone chumpy/yacs-free ViT-H + Transformer Decoder + MANO wrapper evaluated on all `3,750` unseen Val frames (`AUCV_PA = 0.9205`, `AUCJ_PA = 0.9166`; wrist `|dx|=5.00, |dy|=4.84, |dz|=43.35 mm`, `Right MPVPE=43.86 / Left=46.48 mm`), verifying calibrated crop→full-image mapping and exact left-hand 3D un-flip (`16` GT-vs-Pred qualitative panels saved).
+- [x] **2.2 `HaMeR` Fine-Tuned on DexYCB (`models/hamer_trainer.py`, `train.py --task hamer` on Colab T4 16 GB):** fine-tuned last 4 ViT-H blocks + full Transformer Decoder (`118.21M / 670.41M` params, `fp16` AMP + gradient checkpointing, `grad_accum=2`, `drop_path_rate=0.0`, `lr=5e-5/5e-6`, W&B run `p2_hamer_partial_vit4_v2_nodp`). Winning checkpoint `MyDrive/HOI_AML_2026/checkpoints/hamer_ft_v2_best.pth` (Epoch 4 early-stopping optimum) beats v1 on every metric: **-47.0% MPVPE (`45.28 → 24.02 mm`)**, **-46.8% MPJPE (`45.32 → 24.12 mm`)**, **-55.1% wrist depth error `|dz|` (`43.35 → 19.48 mm`)**, **AUCV `0.34 → 0.60` / AUCJ `0.34 → 0.59`** (`Right MPVPE=20.68 / Left=26.86 mm`, `16` Fig. 4 comparison panels saved in `figures/fig4_hamer_ft_v2_val/`).
+- [ ] **2.3 Single Final Test Evaluation & Critical Discussion (Wave 3):** run `--split test` **once** for both rows of **Table 1** (`hamer_pretrained` & `hamer_ft_v2_best.pth`, plus Row 1 of **Table 2**) and finalize `report/sections/03_hamer_benchmark.tex`.
 
 ---
 
@@ -307,13 +308,13 @@ Only **two lightweight sync gates** exist across the entire project — and neit
      - [x] Implemented calibrated weak-perspective crop → DexYCB full-image camera mapping (`K`, `crop_meta`) and exact left-hand 3D un-flip (verified by analytical round-trip unit tests).
      - [x] Wired `eval.py` to `DexYCBHOIDataset` + `HOIMetricAccumulator` (`hamer_pretrained`, `hamer`, lazy `hoi` & `contact`, Markdown + LaTeX tables, `--save-preds`, wrist XYZ & R/L diagnostics).
      - [x] Verified end-to-end with 26/26 passing unit tests (`tests/test_part2_hamer.py`, `tests/test_part2_eval_train.py`, `tests/test_phase1.py`).
-  2. **Wave 2 *(Validation COMPLETE — `hamer_ft_best.pth` on shared Drive)*:**
-     - [x] Evaluated `HaMeR-pretrained` on all 10 unseen **Validation** scenes (`3,750` frames): `MPVPE=45.28`, `RRV=7.60`, `PAV=3.97`, `AUCV=0.34`, `MPJPE=45.32`, `RRJ=7.91`, `PAJ=4.17`, `AUCJ=0.34`.
-     - [x] Fine-tuned `HaMeR` (`partial_vit`, last 4 ViT blocks + decoder, `fp16` + grad checkpointing, W&B `p2_hamer_partial_vit4_ep5`) on Colab T4 → `hamer_ft_best.pth`: `MPVPE=24.74`, `RRV=9.79`, `PAV=4.27`, `AUCV=0.60`, `MPJPE=24.86`, `RRJ=10.14`, `PAJ=4.48`, `AUCJ=0.59`.
-     - [ ] Run `eval.py --task hamer --split val --save-preds` on `hamer_ft_best.pth` for full R/L + wrist XYZ diagnostics and Fig. 4 qualitative panels *(optional: low-LR / `decoder_only` Val ablation)*.
+  2. **Wave 2 *(100% COMPLETE — `hamer_ft_v2_best.pth` on shared Drive)*:**
+     - [x] Evaluated `HaMeR-pretrained` on all 10 unseen **Validation** scenes (`3,750` frames): `MPVPE=45.28`, `RRV=7.60`, `PAV=3.97`, `AUCV=0.34`, `MPJPE=45.32`, `RRJ=7.91`, `PAJ=4.17`, `AUCJ=0.34` (`|dz|=43.35 mm`).
+     - [x] Fine-tuned `HaMeR` v1 (`p2_hamer_partial_vit4_ep5` → `24.74 mm`) & v2 (`p2_hamer_partial_vit4_v2_nodp`, frozen-prefix `eval()` fix + `drop_path_rate=0.0` + `lr=5e-5/5e-6` → **`hamer_ft_v2_best.pth`**: `MPVPE=24.02`, `RRV=9.49`, `PAV=4.18`, `AUCV=0.60`, `MPJPE=24.12`, `RRJ=9.83`, `PAJ=4.40`, `AUCJ=0.59`).
+     - [x] Saved full Validation diagnostics (`|dx|=6.30, |dy|=5.11, |dz|=19.48 mm`, `Right MPVPE=20.68 / Left=26.86 mm`) and 16 Fig. 4 qualitative comparison panels to `MyDrive/HOI_AML_2026/figures/fig4_hamer_ft_v2_val/`.
   3. **Wave 3 & Report:**
-     - [ ] Run the **single final Test Set evaluation** (`--split test`) for both rows of **Table 1** (and Row 1 of **Table 2**).
-     - [ ] Write **Report Section 3 (HaMeR Benchmark on DexYCB)** — analyzing generalization vs. domain adaptation and the significance of our `s0`-unseen evaluation split.
+     - [ ] Run the **single final Test Set evaluation** (`--split test`) for both rows of **Table 1** (`hamer_pretrained` & `hamer_ft_v2_best.pth`, plus Row 1 of **Table 2**).
+     - [ ] Finalize `report/sections/03_hamer_benchmark.tex` (Section 3: HaMeR Benchmark on DexYCB) with Wave 3 Test numbers and critical analysis.
 
 ---
 
