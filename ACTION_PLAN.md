@@ -193,7 +193,7 @@ Running everything smoothly on Google Colab across 4 teammates requires 4 engine
 
 ---
 
-### PHASE 3 — HOI Pose Estimation Model (`Table 2` & `Fig. 4`) *(Mandatory Part 3)*
+### PHASE 3 — HOI Pose Estimation Model (`Table 2` & `Fig. 4`) *(Code Merged on `dev` — Colab Training IN PROGRESS!)*
 
 **Minimum target metrics to beat (Baseline from Table 2):**
 
@@ -202,36 +202,36 @@ Running everything smoothly on Google Colab across 4 teammates requires 4 engine
 | **Baseline** | `72.82` | `64.51` | `8.80` | `0.17` | `57.62` | `21.20` | `11.02` | `0.11` | `96.90` | `2.42` |
 | **Our Target** | **< 55** | **< 40** | **< 8.5** | **> 0.35** | **< 45** | **< 19** | **< 10.5** | **> 0.35** | **< 70** | **< 2.0** |
 
-- [ ] **3.1 MVP Baseline Architecture (`models/hoi_net.py`):** frozen HaMeR `ViT-H` backbone -> spatial feature pooling + shared projection MLP -> Hand Head 1 (MANO pose + global 3D translation), Hand Head 2 (21 relative 3D joints), Object Head (`concat(shared_feat, obj_category_embedding)` -> 3D translation + unit quaternion) + multi-task MSE loss.
-- [ ] **3.2 Targeted Improvements to Beat Baseline (tracked in W&B on Val):**
-  1. **Crop BBox & Camera Intrinsics Conditioning (CLIFF-style):** pass normalized `(cx, cy, scale)` + camera focal info into the shared projection/heads -> massively cuts global translation/depth error (`MPVPE`, `MPJPE`, `ADD`).
-  2. **Antipodal-Safe Rotation & Point-Cloud Loss:** replace naive quaternion MSE with `min(||q - q*||, ||q + q*||)` / geodesic loss `1 - |<q, q*>|` (or 6D continuous rotation -> unit quaternion) + differentiable transformed YCB point-cloud loss (direct proxy for `ADD`).
-  3. **Relative Hand-Object & Physical Consistency:** tune relative translation weight ($t_{\text{obj}} - t_{\text{hand}}$) and optionally add 2D reprojection / mild penetration regularization (`PD < 2.42 mm`).
-  4. **Optional Fast Feature Caching:** pre-extract frozen `ViT-H` features once on Colab to run fast head/loss ablations in minutes, then run the winning model end-to-end with full online extended augmentations!
-- [ ] **3.3 Final Evaluation (`Table 2`) & Error Analysis:** compare `HaMeR-pretrained`, `Baseline`, and `Your model`; dissect hand vs. object error, global translation vs. articulated pose, rotation vs. translation on `ADD`, and per-object breakdown.
-- [ ] **3.4 Qualitative Overlays (`Fig. 4`):** render predicted MANO hand mesh (778 vertices) + transformed YCB mesh over RGB with transparency (`alpha = 0.65`) and distinct colors + projected 2D joints, side-by-side with GT (successes + failure cases: occlusions, depth errors, interpenetration).
+- [x] **3.1 MVP Baseline & Improved Codebase (`models/hoi_net.py`, `models/mano_diff.py`, `models/losses.py`, `models/hoi_trainer.py`, `configs/hoi_{baseline,improved}.yaml`, `train.py --task hoi`, `tests/test_part3_hoi.py`):** merged onto `dev` (PR #9) — frozen HaMeR `ViT-H` backbone -> spatial feature pooling + shared projection MLP (`LATENT_DIM = 512`), Hand Head 1 (MANO 48D pose + global 3D translation), Hand Head 2 (21 wrist-relative 3D joints), Object Head (`obj_category_embedding[21]` -> 3D translation + unit quaternion / 6D rotation), differentiable `DifferentiableDexYCBMano`, multi-task MSE & improved losses, lightweight (~50 MB) atomic checkpoints + `--resume`, and verified end-to-end against both `eval.py` and `ContactNet`.
+- [ ] **3.2 Colab Training & Targeted Improvements to Beat Baseline (IN PROGRESS — tracked in W&B `p3_hoi_*` on Val):**
+  1. Train **MVP Baseline** (`configs/hoi_baseline.yaml` → `hoi_mvp.pth` on Drive) to immediately unblock `ContactNet` ablations & qualitative diagnostics.
+  2. Train **Improved Model** (`configs/hoi_improved.yaml` → `hoi_best.pth`, **opens Gate 2**): CLIFF-style `crop_meta` pinhole back-projection, `hand_residual` object translation, continuous 6D rotation + antipodal-safe loss, differentiable 256-point YCB `ADD` loss, 2D reprojection consistency, and L1 penetration regularization (`w_penetration=25.0`).
+  3. *(Optional speedup)* Fast `CachedFeatureDataset` (`_getitem_fast_dexycb`, zero JPEG I/O) ready whenever `--cached-features-dir` is used for rapid head/loss ablations before the final augmented end-to-end run.
+- [ ] **3.3 Final Evaluation (`Table 2`) & Error Analysis (Wave 3):** run `--split test` **once**, compare `HaMeR-pretrained`, `Baseline`, and `Your model`; dissect hand vs. object error, global translation vs. articulated pose, rotation vs. translation on `ADD`, and per-object breakdown.
+- [ ] **3.4 Qualitative Overlays (`Fig. 4`):** render predicted MANO hand mesh (778 vertices) + transformed YCB mesh over RGB with transparency (`alpha = 0.65`) and distinct colors + projected 2D joints, side-by-side with GT (`scripts/render_qualitative.py --mode compare`: successes + failure cases).
 
 ---
 
-### PHASE 4 — Advanced Extension: Contact Pose Estimation (`ContactNet`)
+### PHASE 4 — Advanced Extension: Contact Pose Estimation (`ContactNet`) *(Code, TikZ & Lit. Review Merged on `dev` — Ready for `hoi_mvp.pth`!)*
 
-- [ ] **4.1 Ground-Truth Contact Maps:** reuse the 778-vertex binary contact maps ($\le 5$ mm point-to-surface distance) computed in Phase 1; report positive-vertex ratio and threshold parameters.
-- [ ] **4.2 `ContactNet` (`models/contact_net.py`):** freeze the entire trained HOI backbone & pose heads from Phase 3; attach a lightweight MLP contact head taking shared latent features (optionally + object category embedding / predicted relative pose) -> 778 contact logits.
-- [ ] **4.3 Training & Class Imbalance Ablation (Ref. [8]):** compare vanilla `BCEWithLogitsLoss` vs. imbalance-aware losses (`pos_weight`, `Focal Loss + Dice Loss`) and tune probability threshold $\tau$ on Val for optimal `F1-Score` and `IoU`.
-- [ ] **4.4 Results (`Table 3`), Architecture Diagram & Visualizations (`Fig. 5`):** report `Precision`, `Recall`, `F1-Score`, `IoU`, provide architecture diagram, and render 3D contact heatmaps/meshes (predicted vs. GT).
+- [x] **4.1 Ground-Truth Contact Maps:** 778-vertex binary contact maps ($\le 5.0$ mm distance via 4,096-point canonical YCB surface `cKDTree`) cached in `contact_maps.npz` (`10.55%` mean positive-vertex ratio across `37,781` valid frames).
+- [x] **4.2 `ContactNet`, Losses, Trainer & Fig. 5 Renderer (`models/contact_net.py`, `models/contact_trainer.py`, `configs/contact_net.yaml`, `scripts/visualize_contacts.py`, `tests/test_part4_contact.py`):** merged onto `dev` (PRs #6 & #8) — wraps frozen `HOINet` (auto-rebuilt from `ckpt["model_cfg"]`, `attach_mano=False`, `canonical_right_hand: false`), supports optional object embedding & predicted relative pose ablations, `BCE` / `Weighted BCE` (scalar & per-vertex) / `Focal + Dice` losses, Val-only $\tau \in [0.10, 0.90]$ sweep, feature caching, headless colorblind-safe Okabe–Ito Fig. 5 renderer, and verified live against Track 3's `HOINet`.
+- [ ] **4.3 Training & Class Imbalance Ablation (Wave 2 on Val, Ref. [8]):** run `python -m models.contact_trainer` on `hoi_mvp.pth` comparing `bce` vs. `weighted_bce` (scalar & per-vertex) vs. `focal_dice` + feature ablations and tune $\tau^\star$ on Val (`table3b_contact_ablation.tex`); then retrain winning config on final `hoi_best.pth` after Gate 2 (~10 min on Colab T4).
+- [ ] **4.4 Final Results (`Table 3`) & Visualizations (`Fig. 5`) (Wave 3):** run single `--split test` evaluation at $\tau^\star$ (`Precision`, `Recall`, `F1-Score`, `IoU`) and export final Fig. 5 3D contact heatmaps (TikZ architecture diagrams `report/diagrams/{hoinet,contactnet}.tex` already merged!).
 
 ---
 
 ### PHASE 5 — Reproducibility, Code Cleanup & Final Report
 
-- [ ] **5.1 End-to-End Colab Reproducibility Check:** verify from a fresh Colab runtime that `notebooks/colab_runner.ipynb` + `train.py` + `eval.py` reproduce every table and figure cleanly.
-- [ ] **5.2 Final Report (English, LaTeX):**
-  1. *Introduction & Literature Review* (HOI Pose vs. Reconstruction, parametric vs. non-parametric/implicit representations, metrics, losses).
-  2. *Dataset & Preprocessing* (DexYCB 10%, Active Object 5 mm, `>= 1` visible joint filter, HaMeR-unseen `s0` 80/10/10 split, extended pose-safe augmentations, Fig. 2).
-  3. *HaMeR Benchmark on DexYCB* (Table 1 & pretrained vs. trained analysis).
-  4. *HOI Pose Estimation Model* (Diagram, multi-task loss, ablations, Table 2 vs. Baseline, error analysis, Fig. 4).
-  5. *Extension: Contact Pose Estimation* (Contact map params, `ContactNet` diagram, imbalance study, Table 3, Fig. 5).
-  6. *Conclusions & Limitations*.
+- [ ] **5.1 End-to-End Colab Reproducibility Check (Wave 3):** verify from a fresh Colab runtime that `notebooks/colab_runner.ipynb` + `pytest tests/` + `train.py` (smoke test) + `eval.py --split test` reproduce every table and figure cleanly.
+- [ ] **5.2 Final Report (English, modular Overleaf LaTeX in `report/`):**
+  - [x] Shared LaTeX template (`report/main.tex`, `report/references.bib` with 36 citations, `report/diagrams/{hoinet,contactnet}.tex`).
+  - [x] Section 1: *Introduction & Literature Review* (`report/sections/01_introduction.tex` — drafted by Francesco).
+  - [x] Section 2: *Dataset & Preprocessing* (`report/sections/02_dataset.tex` — completed by Nello; pending PNG copy from Drive into `report/figures/`).
+  - [ ] Section 3: *HaMeR Benchmark on DexYCB* (`report/sections/03_hamer_benchmark.tex` — Table 1 & critical analysis by Riccardo).
+  - [ ] Section 4: *HOI Pose Estimation Model* (`report/sections/04_hoi_model.tex` — ablations, Table 2 vs. Baseline, error analysis & Fig. 4 by Alessio + Nello).
+  - [ ] Section 5: *Extension: Contact Pose Estimation* (`report/sections/05_contact_extension.tex` — method & TikZ drafted by Francesco; pending Wave 2/3 ablation, Table 3 & Fig. 5).
+  - [ ] Section 6: *Conclusions & Limitations* + Abstract headline numbers + author surnames (`report/main.tex`).
 
 ---
 
@@ -288,13 +288,14 @@ Only **two lightweight sync gates** exist across the entire project — and neit
      - Run `notebooks/colab_runner.ipynb` Cells 1–5 on Colab T4: verify `check_env.py`, confirm MANO GT reconstruction error `< 1 mm`, generate `valid_frames.parquet` + `contact_maps.npz` + `dexycb_s01_valid_crops.tar`.
      - Commit the generated `configs/splits/{train,val,test}_seqs.json` & `split_summary.json` to `dev` so the whole team locks onto the exact same `s0`-unseen 80/10/10 split.
      - Run `scripts/inspect_dataset.py` to generate **Figure 2** and dataset filtering/visibility/contact distribution plots.
-  2. **Wave 2 *(Tooling READY & VERIFIED on Colab T4)*:**
+  2. **Wave 2 *(Tooling, LaTeX Template & Colab Runner MERGED on `dev`)*:**
      - [x] `scripts/render_qualitative.py` + Z-sorted `render_hoi_scene_overlay` (`alpha=0.65`) implemented and verified on Validation GT (`--mode gt-verify`).
-     - [x] `scripts/cache_vit_features.py` implemented (ready to run as soon as Riccardo lands `models/hamer_wrapper.py`).
-     - [ ] Inspect early MVP predictions from Alessio (`--mode compare`) to spot systematic failure modes (depth bias, left-hand flip bugs, severe occlusions, interpenetration).
+     - [x] `scripts/cache_vit_features.py` implemented (optional fast ViT-H caching for Track 3/4 ablations).
+     - [x] Shared Overleaf LaTeX template (`report/`), complete **Report Section 2 (Dataset & Preprocessing)**, and updated `notebooks/colab_runner.ipynb` (Wave 2 & Wave 3 cells for all 4 tracks) merged onto `dev`.
+     - [ ] Inspect early MVP predictions from Alessio (`--mode compare`) to spot systematic failure modes (depth bias, left/right disparity, severe occlusions, interpenetration).
   3. **Wave 3 & Report:**
-     - Render final **Figure 4** comparisons (both best predictions and failure cases) from `hoi_best.pth`.
-     - Run a fresh-runtime Colab reproducibility test and write **Report Section 2 (Dataset & Preprocessing)** + **Qualitative Results**.
+     - [ ] Render final **Figure 4** comparisons (both best predictions and failure cases) from `hoi_best.pth` on Test.
+     - [ ] Run the fresh-runtime Colab reproducibility audit (`pytest tests/`, training smoke test, single `--split test` pass) and add Phase 1 PNGs + final Fig. 4 to `report/figures/`.
 
 ---
 
@@ -306,53 +307,48 @@ Only **two lightweight sync gates** exist across the entire project — and neit
      - [x] Integrated official HaMeR (`ViT-H` backbone + Transformer Decoder + chumpy-free MANO) in `models/hamer_wrapper.py`, exposing `extract_vit_features(image)` and `predict_hand(...)`.
      - [x] Implemented calibrated weak-perspective crop → DexYCB full-image camera mapping (`K`, `crop_meta`) and exact left-hand 3D un-flip (verified by analytical round-trip unit tests).
      - [x] Wired `eval.py` to `DexYCBHOIDataset` + `HOIMetricAccumulator` (`hamer_pretrained`, `hamer`, lazy `hoi` & `contact`, Markdown + LaTeX tables, `--save-preds`, wrist XYZ & R/L diagnostics).
-     - [x] Verified end-to-end with 26/26 passing unit tests (`tests/test_part2_hamer.py`, `tests/test_part2_eval_train.py`, `tests/test_phase1.py`).
+     - [x] Verified end-to-end with unit tests (`tests/test_part2_hamer.py`, `tests/test_part2_eval_train.py`, `tests/test_phase1.py`) + frozen-block `.eval()` & configurable `finetune_drop_path_rate` / `--ckpt-prefix` merged on `dev` (PR #4).
   2. **Wave 2 *(Validation COMPLETE — `hamer_ft_best.pth` on shared Drive)*:**
      - [x] Evaluated `HaMeR-pretrained` on all 10 unseen **Validation** scenes (`3,750` frames): `MPVPE=45.28`, `RRV=7.60`, `PAV=3.97`, `AUCV=0.34`, `MPJPE=45.32`, `RRJ=7.91`, `PAJ=4.17`, `AUCJ=0.34`.
      - [x] Fine-tuned `HaMeR` (`partial_vit`, last 4 ViT blocks + decoder, `fp16` + grad checkpointing, W&B `p2_hamer_partial_vit4_ep5`) on Colab T4 → `hamer_ft_best.pth`: `MPVPE=24.74`, `RRV=9.79`, `PAV=4.27`, `AUCV=0.60`, `MPJPE=24.86`, `RRJ=10.14`, `PAJ=4.48`, `AUCJ=0.59`.
-     - [ ] Run `eval.py --task hamer --split val --save-preds` on `hamer_ft_best.pth` for full R/L + wrist XYZ diagnostics and Fig. 4 qualitative panels *(optional: low-LR / `decoder_only` Val ablation)*.
+     - [ ] Run `eval.py --task hamer --split val --save-preds` on `hamer_ft_best.pth` for full R/L + wrist XYZ diagnostics and Fig. 4 qualitative panels *(optional: `drop_path_rate=0.0` Val re-run)*.
   3. **Wave 3 & Report:**
      - [ ] Run the **single final Test Set evaluation** (`--split test`) for both rows of **Table 1** (and Row 1 of **Table 2**).
-     - [ ] Write **Report Section 3 (HaMeR Benchmark on DexYCB)** — analyzing generalization vs. domain adaptation and the significance of our `s0`-unseen evaluation split.
+     - [ ] Write **Report Section 3 (HaMeR Benchmark on DexYCB)** (`report/sections/03_hamer_benchmark.tex`) — analyzing generalization vs. domain adaptation and the significance of our `s0`-unseen evaluation split.
 
 ---
 
 #### 3. Alessio — HOI Modeling, Multi-Task Losses & Ablations Lead
 - **Git Branch:** `feat/part3-hoi` | **W&B Run Prefix:** `p3_hoi_`
-- **Owned Files:** `models/hoi_net.py`, `models/losses.py`, `train.py`, `configs/hoi_baseline.yaml`, `configs/hoi_improved.yaml`.
+- **Owned Files:** `models/hoi_net.py`, `models/mano_diff.py`, `models/losses.py`, `models/hoi_trainer.py`, `train.py`, `configs/hoi_baseline.yaml`, `configs/hoi_improved.yaml`.
 - **Exact To-Do List:**
-  1. **Wave 1 (Zero waiting on Gate 1):**
-     - Implement `HOINet` in `models/hoi_net.py` honoring the `LATENT_DIM = 512` shared contract:
-       - Frozen `ViT-H` feature extractor (from `models/hamer_wrapper.py`) -> spatial pooling + shared projection MLP (with optional `crop_meta` CLIFF-style conditioning).
-       - **Hand Head 1 (MLP):** MANO pose parameters + global 3D translation.
-       - **Hand Head 2 (MLP):** relative 3D coordinates of the 21 hand joints.
-       - **Object Head (MLP):** `concat(shared_feat, obj_category_embedding[21])` -> 3D translation + normalized unit quaternion (plus optional 6D-rotation-to-quaternion ablation).
-     - Implement `HOIMultiTaskLoss` in `models/losses.py`: MSE baseline terms (`L_mesh`, `L_joints`, `L_obj_trans`, `L_obj_rot`, `L_rel_trans`) plus improved ablation terms (antipodal-safe quaternion / geodesic loss, differentiable transformed object point-cloud loss, 2D reprojection / penetration regularization).
-     - Complete `train.py` with `fp16` AMP, `grad_accum_steps`, per-epoch Drive checkpointing (`last.pth` + `best.pth` on Val), `--resume`, and W&B logging; verify forward + backward + checkpoint resume on dummy batches.
-  2. **Wave 2 (After Gate 1):**
-     - **Priority 1:** Train the **HOI MVP baseline** on Colab T4 and save `hoi_mvp.pth` to Drive so Francesco immediately has real latent features for `ContactNet` ablations.
-     - **Priority 2:** Run structured Validation ablations (logged on W&B) — adding `crop_meta` conditioning, antipodal-safe / 6D rotation + point-cloud loss, and tuning relative hand-object translation weights — until **all 10 metrics beat the Table 2 Baseline** -> save `hoi_best.pth` (**opens Gate 2**).
+  1. **Wave 1 *(COMPLETE & MERGED onto `dev` via PR #9)*:**
+     - [x] Implemented `HOINet` (`models/hoi_net.py`) & `DifferentiableDexYCBMano` (`models/mano_diff.py`) honoring `LATENT_DIM = 512`, `extract_shared_features`, 3-arg `eval.py` contract, CLIFF pinhole back-projection, `hand_residual`, and continuous 6D object rotation (`canonical_right_hand: false`).
+     - [x] Implemented `HOIMultiTaskLoss` (`models/losses.py`): MSE baseline terms + Smooth-L1, antipodal-safe rotation, differentiable 256-point YCB `ADD` loss, 2D reprojection, and L1 penetration penalty (`w_penetration=25.0`).
+     - [x] Implemented `models/hoi_trainer.py` + `train.py --task hoi` with `fp16` AMP, NaN guard, fast zero-JPEG `CachedFeatureDataset`, lightweight atomic checkpoints + `--resume`, W&B logging, and full unit tests (`tests/test_part3_hoi.py`).
+  2. **Wave 2 *(Colab Training IN PROGRESS)*:**
+     - [ ] **Priority 1:** Train **HOI MVP baseline** (`configs/hoi_baseline.yaml`) on Colab T4 → save `hoi_mvp.pth` to Drive & run `eval.py --split val --save-preds` (immediately unblocks Francesco's `ContactNet` ablations!).
+     - [ ] **Priority 2:** Train **HOI improved** (`configs/hoi_improved.yaml`) + Val ablations (logged on W&B `p3_hoi_*`) until **all 10 metrics beat the Table 2 Baseline** → save `hoi_best.pth` (**opens Gate 2**).
   3. **Wave 3 & Report:**
-     - Run the **single final Test Set evaluation** for **Table 2** (`Your model` vs. `Baseline` vs. `HaMeR-pretrained`).
-     - Perform quantitative error analysis (hand vs. object error, global translation vs. root-relative vs. Procrustes pose, rotation vs. translation on `ADD`, per-object breakdown) and write **Report Section 4 (HOI Pose Estimation Model)**.
+     - [ ] Run the **single final Test Set evaluation** for **Table 2** (`Your model` vs. `Baseline` vs. `HaMeR-pretrained`).
+     - [ ] Perform quantitative error analysis (hand vs. object error, global translation vs. root-relative vs. Procrustes pose, rotation vs. translation on `ADD`, per-object breakdown) and write **Report Section 4** (`report/sections/04_hoi_model.tex`).
 
 ---
 
 #### 4. Francesco — ContactNet Extension, Literature Review & Report Lead
 - **Git Branch:** `feat/part4-contact` | **W&B Run Prefix:** `p4_contact_`
-- **Owned Files:** `models/contact_net.py`, `configs/contact_net.yaml`, `scripts/visualize_contacts.py`, `report/` (LaTeX template & architecture diagrams).
+- **Owned Files:** `models/contact_net.py`, `models/contact_trainer.py`, `configs/contact_net.yaml`, `scripts/visualize_contacts.py`, `report/` (Literature Review, Section 5, TikZ diagrams).
 - **Exact To-Do List:**
-  1. **Wave 1 (Zero waiting on Gate 1 or Gate 2):**
-     - Set up the shared **LaTeX report** (Overleaf or `report/` in Git) and draft **Section 1 (Literature Review)**: HOI Pose Estimation vs. HOI Reconstruction taxonomy, parametric (MANO) vs. non-parametric/implicit hand representations, evaluation metrics, and loss formulations (citing refs [1]–[13] from the project spec + HaMeR).
-     - Implement `ContactNet` in `models/contact_net.py`: freezes `HOINet`, takes `shared_feat (B, 512)` (plus ablation option with `obj_class_idx` embedding & predicted relative pose), and predicts 778 per-vertex contact logits.
-     - Implement imbalance-aware contact losses (`BCEWithLogitsLoss`, `pos_weight` BCE, `Focal Loss + Dice Loss` inspired by Ref. [8]) and `scripts/visualize_contacts.py` (**Figure 5** style), unit-testing on dummy tensors.
-  2. **Wave 2 (After Alessio's MVP checkpoint):**
-     - Train `ContactNet` on Colab T4 using Alessio's frozen MVP `HOINet` checkpoint (runs in ~5–10 min per experiment!).
-     - Run ablations on Validation comparing `BCE` vs. `pos_weight` vs. `Focal + Dice` and sweep decision threshold $\tau \in [0.1, 0.9]$ to maximize `F1-Score` and `IoU` (logged on W&B).
-     - Draw clean architecture diagrams for both **Part 3 (`HOINet`)** and **Part 4 (`ContactNet`)** required by the specification.
-  3. **Wave 3 & Report (After Gate 2):**
-     - Swap in Alessio's final `hoi_best.pth`, run the final 10-minute `ContactNet` training using the winning loss/threshold from Wave 2, and evaluate once on the Test Set for **Table 3** (`Precision`, `Recall`, `F1-Score`, `IoU`) + final **Figure 5** renders.
-     - Write **Report Section 5 (Contact Pose Estimation)** + **Conclusions**, and lead the final team proofreading pass across all sections.
+  1. **Wave 1 *(COMPLETE & MERGED onto `dev` via PRs #6 & #8)*:**
+     - [x] Drafted **Section 1 (Literature Review)** (`report/sections/01_introduction.tex`, 36 references in `references.bib`), **Section 5 method** (`report/sections/05_contact_extension.tex`), and vector TikZ architecture diagrams (`report/diagrams/{hoinet,contactnet}.tex`).
+     - [x] Implemented `ContactNet` (`models/contact_net.py`, auto-rebuilding frozen `HOINet` from `ckpt["model_cfg"]` with `attach_mano=False`, `canonical_right_hand: false`, prior bias init `logit(0.1055)`, optional object embedding & relative-pose fusion).
+     - [x] Implemented imbalance-aware losses (`bce`, `weighted_bce` scalar & per-vertex, `focal_dice`), standalone trainer (`python -m models.contact_trainer` with feature caching & Val-only $\tau$ sweep), headless **Figure 5** renderer (`scripts/visualize_contacts.py`), and 72 passing unit tests (`tests/test_part4_contact.py`).
+  2. **Wave 2 *(Ready — Waiting for Alessio's `hoi_mvp.pth` on Drive)*:**
+     - [ ] Train `ContactNet` on Colab T4 using Alessio's frozen `hoi_mvp.pth` (~5–10 min/run thanks to feature caching!).
+     - [ ] Run Val ablations comparing `bce` vs. `weighted_bce` (scalar/per-vertex) vs. `focal_dice` + feature ablations and sweep $\tau \in [0.10, 0.90]$ (`report/tables/table3b_contact_ablation.tex`).
+  3. **Wave 3 & Report *(After Gate 2: `hoi_best.pth`)*:**
+     - [ ] Re-train winning `ContactNet` config on final `hoi_best.pth` (~10 min on Colab), evaluate once on `--split test` at $\tau^\star$ for **Table 3** (`Precision`, `Recall`, `F1-Score`, `IoU`) + render final **Figure 5**.
+     - [ ] Complete **Report Section 5** results + **Conclusions**, and coordinate final team proofreading pass across all sections.
 
 ---
 
