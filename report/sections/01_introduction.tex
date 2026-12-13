@@ -1,46 +1,286 @@
 % ==============================================================================
 % Section 1: Introduction & Literature Review — Owner: Francesco (Track 4)
-% Status: SCAFFOLD READY (fill each subsection per project spec Part 0)
+% Status: FIRST FULL DRAFT
 % ==============================================================================
 \section{Introduction and Literature Review}
 \label{sec:intro}
 
-Monocular 3D Hand-Object Interaction (HOI) understanding is a foundational
-problem in computer vision, robotics, and augmented/virtual reality. While early
-pipelines treated hand pose estimation and object tracking independently
-\cite{pavlakos2024hamer,yang2025multiview}, contemporary approaches jointly
-infer hand articulation, 6D object pose, and physical contact cues to resolve
-severe mutual occlusions and monocular depth ambiguity
-\cite{hasson2019obman,hampali2020honnotate,fan2024hold,swamy2023showme,rim2026show3d,ilic2026egophi}.
+Understanding how hands interact with objects is a prerequisite for video understanding,
+AR/VR and robot learning from human demonstrations. Hand-Object Interaction (HOI) analysis
+from a single RGB image is, however, severely ill-posed: the hand and the manipulated object
+occlude each other exactly where the interaction happens, monocular depth and scale are
+ambiguous, and a correct estimate must also be \emph{physically plausible}, i.e., the hand
+surface should touch but not penetrate the object. Early pipelines treated hand pose
+estimation and object pose estimation as independent problems; more recent work estimates
+hand pose, object pose, geometry and contact state jointly, letting each prediction
+constrain the others~\cite{hasson2019obman,hampali2020honnotate,fan2024hold,swamy2023showme,rim2026show3d,ilic2026egophi}.
 
-\subsection{Task Distinction and Taxonomy}
-\todo{Francesco: Clarify functional and algorithmic differences between
-\textbf{HOI Pose Estimation} (predicting 6D pose of known rigid CAD templates +
-parametric hand pose, e.g., DexYCB~\cite{chao2021dexycb}, HOnnotate~\cite{hampali2020honnotate})
-and \textbf{HOI Reconstruction} (jointly recovering unknown/category-agnostic 3D
-object geometry and hand surfaces, e.g., ObMan~\cite{hasson2019obman},
-SHOWMe~\cite{swamy2023showme}, HOLD~\cite{fan2024hold}, Show3D~\cite{rim2026show3d}).}
+This project starts from HaMeR~\cite{pavlakos2024hamer}, a state-of-the-art transformer
+for monocular 3D hand mesh recovery, and studies it on a 10\% subset of
+DexYCB~\cite{chao2021dexycb} (subject~01). We
+(i)~benchmark the pretrained and the DexYCB-fine-tuned HaMeR on a split that is unseen by
+the pretrained model (\cref{sec:hamer_benchmark});
+(ii)~reuse its frozen ViT backbone as the feature extractor of a joint hand-object pose
+estimation network (\cref{sec:hoi_model}); and
+(iii)~extend the latter with \emph{ContactNet}, a lightweight head predicting dense
+per-vertex hand contact, and study how to train it under strong class
+imbalance~\cite{jung2026contact} (\cref{sec:contact}).
+The rest of this section reviews the literature that motivates these design choices:
+the task taxonomy (\cref{sec:intro:taxonomy}), hand and object representations
+(\cref{sec:intro:repr}), evaluation metrics (\cref{sec:intro:metrics}) and loss
+formulations (\cref{sec:intro:losses}), closing with contact estimation
+(\cref{sec:intro:contact}).
 
-\subsection{Hand and Object Representation Analysis}
-\todo{Francesco: Contrast parametric hand models such as MANO~\cite{romero2022mano}
-(778-vertex articulated mesh driven by pose $\bm{\theta}$ and shape $\bm{\beta}$)
-against sparse 21-keypoint skeleton models and non-parametric / implicit surface
-representations (SDFs, NeRFs, neural fields used in HOLD~\cite{fan2024hold}),
-plus 3D object rotation representations (quaternions vs.\ continuous 6D
-rotations~\cite{zhou2019continuity}).}
+% ------------------------------------------------------------------------------
+\subsection{Task taxonomy: HOI pose estimation vs.\ HOI reconstruction}
+\label{sec:intro:taxonomy}
 
-\subsection{Evaluation Metrics}
-\todo{Francesco: Formally define the hand metrics (\textsc{MPJPE}, \textsc{RRJ},
-\textsc{PAJ}/\textsc{PA-MPJPE}, \textsc{AUCJ}; and surface equivalents
-\textsc{MPVPE}, \textsc{RRV}, \textsc{PAV}, \textsc{AUCV} over 0--50\,mm),
-object pose accuracy (\textsc{ADD} / \textsc{ADD-S} on YCB~\cite{calli2015ycb}
-meshes), physical plausibility (Penetration Depth, \textsc{PD}), and dense
-contact classification metrics (Precision, Recall, F1-Score, IoU~\cite{jung2026contact}).}
+Although the two terms are often used interchangeably, they denote problems with different
+outputs, priors and evaluation protocols (\cref{tab:taxonomy}).
 
-\subsection{Loss Function Formulations}
-\todo{Francesco: Review standard supervision and regularization terms across
-the literature: 3D/2D joint and mesh regression losses, antipodal-safe or
-geodesic rotation losses, transformed point-cloud (\textsc{ADD}-aligned) losses,
-relative hand-object translation consistency, physical contact/repulsion terms
-\cite{hasson2019obman,ilic2026egophi}, and imbalance-aware contact losses such
-as weighted BCE, Focal, and Dice loss~\cite{jung2026contact}.}
+\paragraph{HOI pose estimation.}
+The goal is to recover a \emph{low-dimensional state} of the scene under the assumption
+that the geometry of every actor is known in advance. For the hand, the state is either
+the 3D location of $J{=}21$ keypoints or the articulation and global transformation of a
+parametric template (MANO~\cite{romero2022mano}). For the object, it is the
+\emph{6D pose} $(\mathbf{R},\mathbf{t})\in SO(3)\times\R^3$ of a known CAD model, such
+as the YCB objects~\cite{calli2015ycb} used in DexYCB. The problem is therefore
+\emph{closed-world} (the object category, and usually the instance, is given) and is
+naturally cast as direct regression from image features: e.g., H+O~\cite{tekin2019hplus0}
+regresses hand keypoints and object bounding-box corners on a shared grid, while
+HandOccNet~\cite{park2022handoccnet} and Keypoint Transformer~\cite{hampali2022kypt}
+focus on robustness to the object occluding the hand. Benchmarks such as
+DexYCB~\cite{chao2021dexycb} and HO-3D (annotated with HOnnotate~\cite{hampali2020honnotate})
+provide exactly this supervision. Part~3 of this project (\cref{sec:hoi_model}) is an HOI
+pose estimation model: given the active object's category, it regresses MANO parameters,
+21 root-relative joints and the object's translation and unit quaternion.
+
+\paragraph{HOI reconstruction.}
+The goal is instead to recover the \emph{dense 3D geometry} of the interaction, i.e., the
+hand surface and the object surface, often without a CAD model of the object. This is an
+open-world problem: the object shape must be inferred from the image (and possibly from
+temporal or multi-view cues), so the output space is a mesh, a point cloud or an implicit
+function rather than a pose vector. ObMan~\cite{hasson2019obman} jointly predicts a MANO
+hand and a deformed object mesh, with contact and interpenetration losses coupling them;
+Grasping Field~\cite{karunratanakul2020graspingfield}, IHOI~\cite{ye2022ihoi} and
+AlignSDF/gSDF~\cite{chen2022alignsdf,chen2023gsdf} represent hand and/or object as signed
+distance fields; HOLD~\cite{fan2024hold} reconstructs category-agnostic objects and hands
+from monocular video. SHOWMe~\cite{swamy2023showme} benchmarks object-agnostic
+reconstruction and Show3D~\cite{rim2026show3d} captures in-the-wild HOI scenes with 3D
+ground truth. Reconstruction is evaluated with surface metrics (Chamfer distance,
+F-score) rather than with pose errors.
+
+\paragraph{Interaction state.}
+Orthogonal to both, a third line of work estimates the \emph{physical state of the
+interaction}: dense contact maps on the hand and/or object
+surface~\cite{brahmbhatt2020contactpose,grady2021contactopt,jung2026contact} and even
+contact forces~\cite{ilic2026egophi}. Contact is both an output of interest (e.g., for
+grasp transfer to robots) and a constraint that improves pose and reconstruction
+plausibility~\cite{hasson2019obman,grady2021contactopt}. Our extension
+(\cref{sec:contact}) belongs to this family.
+
+\paragraph{Single-view vs.\ multi-view.}
+Finally, methods differ in their input: monocular methods must resolve depth from
+learned priors, whereas multi-view methods such as POEM~\cite{yang2025multiview} fuse
+synchronized calibrated views to triangulate geometry and fill occluded regions, directly
+targeting the global-translation errors that dominate monocular HOI estimation.
+
+\begin{table}[t]
+\centering
+\footnotesize
+\caption{Taxonomy of hand-object interaction tasks.}
+\label{tab:taxonomy}
+\begin{tabularx}{\linewidth}{@{}l *{4}{>{\raggedright\arraybackslash}X}@{}}
+\toprule
+ & \textbf{Output} & \textbf{Object prior} & \textbf{Typical metrics} & \textbf{Examples} \\
+\midrule
+HOI pose estimation & Hand joints / MANO $(\bm\theta,\bm\beta)$, object 6D pose $(\mathbf{R},\mathbf{t})$
+  & Known CAD model and category & MPJPE, PA-MPJPE, MPVPE, AUC, ADD(-S)
+  & \cite{tekin2019hplus0,park2022handoccnet,hampali2022kypt,chao2021dexycb}, ours (\cref{sec:hoi_model}) \\
+HOI reconstruction & Dense hand + object surface (mesh, SDF, point cloud)
+  & None or category-level & Chamfer, F-score, penetration, contact
+  & \cite{hasson2019obman,karunratanakul2020graspingfield,ye2022ihoi,chen2022alignsdf,fan2024hold,swamy2023showme} \\
+Interaction state & Per-vertex contact, forces
+  & Hand template (and object mesh) & Precision, Recall, F1, IoU
+  & \cite{brahmbhatt2020contactpose,grady2021contactopt,jung2026contact,ilic2026egophi}, ours (\cref{sec:contact}) \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+% ------------------------------------------------------------------------------
+\subsection{Hand representations: joints, parametric meshes and implicit functions}
+\label{sec:intro:repr}
+
+\paragraph{Sparse keypoints.}
+The simplest representation is the set of $J{=}21$ joints (wrist plus four joints per
+finger), estimated as 2D heatmaps and lifted to 3D~\cite{zimmermann2017rhd}. Keypoints are
+easy to annotate and to supervise, but they describe neither the hand surface (needed for
+contact and penetration reasoning) nor bone-length or joint-angle constraints, so
+independently regressed joints can be anatomically implausible.
+
+\paragraph{Parametric mesh models (MANO).}
+MANO~\cite{romero2022mano} is a differentiable function
+$\mathcal{M}(\bm\theta,\bm\beta)\colon \R^{48}\times\R^{10}\to\R^{778\times 3}$ that maps
+pose parameters $\bm\theta$ (global orientation plus 15 joint rotations in axis-angle
+form, $3{+}45$ values) and shape coefficients $\bm\beta$ to a mesh with $V{=}778$ vertices
+and $1538$ triangular faces. A template $\bar{\mathbf{T}}$ is deformed by
+shape blend shapes $B_S(\bm\beta)$ and pose-corrective blend shapes $B_P(\bm\theta)$, and
+articulated by linear blend skinning $W(\cdot)$ around joints regressed from the shaped
+mesh:
+\begin{equation}
+\mathcal{M}(\bm\theta,\bm\beta) = W\!\big(\bar{\mathbf{T}} + B_S(\bm\beta) + B_P(\bm\theta),\; J(\bm\beta),\; \bm\theta,\; \mathcal{W}\big).
+\end{equation}
+The 45 articulation parameters are often expressed in a lower-dimensional PCA space learned
+from real grasps; DexYCB stores its ground truth as 45 PCA coefficients with a non-flat
+mean hand, plus global orientation and translation (a 51-D vector), which our data
+pipeline converts to the full axis-angle form. The advantages of MANO are a compact,
+always-valid output space, a \emph{fixed topology} that gives dense correspondences
+across frames and subjects (essential for per-vertex contact labels,
+\cref{sec:contact}), and a differentiable path from parameters to surface. Its drawbacks
+are a limited expressiveness (the space cannot exactly fit every image) and the
+difficulty of regressing rotations, whose common parameterizations (axis-angle,
+quaternions, Euler angles) are discontinuous~\cite{zhou2019continuity}. HaMeR follows the
+parametric route: a ViT-H backbone~\cite{dosovitskiy2021vit} followed by a transformer
+decoder, whose single query token cross-attends to the image tokens, regresses
+$\bm\theta$, $\bm\beta$ and a weak-perspective camera~\cite{pavlakos2024hamer},
+in the spirit of HMR~\cite{kanazawa2018hmr}. Its accuracy comes mostly from scale:
+a high-capacity backbone trained on 2.7M images consolidated from ten datasets
+(DexYCB included).
+
+\paragraph{Non-parametric mesh regression.}
+Instead of predicting model parameters, methods such as I2L-MeshNet~\cite{moon2020i2l},
+METRO~\cite{lin2021metro} and Mesh Graphormer~\cite{lin2021graphormer} regress the 3D
+coordinates of every template vertex directly (via per-vertex heatmaps or vertex tokens
+in a transformer). Keeping the MANO topology preserves correspondences, while dropping
+the parametric bottleneck yields better image--mesh alignment; the price is a much larger
+output space and the possibility of non-anatomical surfaces, which are usually
+regularized with graph convolutions or by fitting MANO a posteriori.
+
+\paragraph{Implicit representations.}
+Implicit models describe a surface as the zero level set of a learned function
+$f(\mathbf{x})$, typically a signed distance field. Grasping Field~\cite{karunratanakul2020graspingfield}
+predicts, for every 3D point, its signed distance to both the hand and the object, which
+makes contact ($|f_h|{\approx}|f_o|{\approx}0$) and penetration ($f_h<0 \wedge f_o<0$)
+directly expressible. IHOI~\cite{ye2022ihoi} reconstructs generic hand-held objects as SDFs
+conditioned on the estimated hand articulation, and AlignSDF/gSDF~\cite{chen2022alignsdf,chen2023gsdf}
+show that combining a parametric pose estimate with SDF decoding in a pose-aligned frame
+gives the best of both worlds. Implicit functions handle arbitrary topology and
+resolution, which is crucial for unknown objects, but they are costly to decode (dense
+point queries plus marching cubes), carry no explicit articulation or correspondence, and
+need watertight training geometry.
+
+\paragraph{Object representations.}
+Since DexYCB contains 20 known YCB objects~\cite{calli2015ycb}, we adopt the pose-estimation
+view: the object is a rigid CAD mesh transformed by a predicted rotation (unit quaternion)
+and translation, which makes the 3D object surface, and thus the hand-object distance,
+available at no extra cost.
+
+% ------------------------------------------------------------------------------
+\subsection{Evaluation metrics}
+\label{sec:intro:metrics}
+
+Let $\hat{\mathbf{X}},\mathbf{X}\in\R^{N\times 3}$ be predicted and ground-truth points
+(the $N{=}21$ joints or the $N{=}778$ MANO vertices), in millimetres in the camera frame.
+
+\paragraph{Absolute errors.} MPJPE and MPVPE are the mean Euclidean errors
+$\frac{1}{N}\sum_i\lVert\hat{\mathbf{x}}_i-\mathbf{x}_i\rVert_2$ over joints and vertices.
+They measure the \emph{complete} estimate: global translation (hence monocular depth),
+global rotation, scale and articulation.
+
+\paragraph{Root-relative errors (RRJ, RRV).} Both point sets are first translated so that
+their root (the wrist joint) is at the origin, which removes the global-translation error
+and isolates rotation, scale and articulation.
+
+\paragraph{Procrustes-aligned errors (PAJ / PA-MPJPE, PAV / PA-MPVPE).} The prediction is
+aligned to the ground truth with the optimal similarity transform,
+\begin{equation}
+(s^\star,\mathbf{R}^\star,\mathbf{t}^\star)=\arg\min_{s,\mathbf{R}\in SO(3),\mathbf{t}}
+\sum_i\big\lVert s\mathbf{R}\hat{\mathbf{x}}_i+\mathbf{t}-\mathbf{x}_i\big\rVert_2^2 ,
+\end{equation}
+solved in closed form~\cite{umeyama1991}, and the mean error is then computed. PA metrics
+only measure the \emph{shape and articulation} of the hand and are the standard metrics on
+FreiHAND~\cite{zimmermann2019freihand} and HO-3D, where HaMeR is evaluated. The ordering
+MPJPE $\ge$ RRJ $\ge$ PAJ therefore decomposes the error into its translation,
+rotation/scale and articulation parts, a decomposition we use in our error analysis.
+
+\paragraph{AUC of the PCK curve.} The 3D PCK at threshold $\tau$ is the fraction of points
+with error below $\tau$; AUCJ and AUCV are the normalized areas under the PCK curve for
+$\tau\in[0,50]\mm$~\cite{zimmermann2017rhd}, so they summarize the whole error
+distribution and are less sensitive to outliers than the mean. HaMeR additionally reports
+the mesh F-scores F@5mm/F@15mm~\cite{zimmermann2019freihand} and, on its in-the-wild HInt
+benchmark, 2D PCK~\cite{pavlakos2024hamer}.
+
+\paragraph{Object pose.} ADD~\cite{hinterstoisser2012add} is the mean distance between the
+object model points $\mathcal{O}$ under the predicted and the ground-truth pose,
+$\frac{1}{|\mathcal{O}|}\sum_{\mathbf{p}\in\mathcal{O}}\lVert(\hat{\mathbf{R}}\mathbf{p}+\hat{\mathbf{t}})-(\mathbf{R}\mathbf{p}+\mathbf{t})\rVert_2$;
+for symmetric objects ADD-S~\cite{xiang2018posecnn} uses the closest-point distance instead.
+
+\paragraph{Physical plausibility and contact.} Penetration depth (PD) is the maximum (or
+mean) distance by which hand vertices lie inside the object surface, and intersection
+volume and contact ratio are also common~\cite{hasson2019obman}. Dense contact estimation
+is a per-vertex binary classification task, evaluated with Precision, Recall, F1-score and
+IoU of the predicted contact set~\cite{jung2026contact}; accuracy is meaningless here
+because a trivial ``no contact'' predictor already reaches $\sim$90\% on our data.
+
+% ------------------------------------------------------------------------------
+\subsection{Loss formulations}
+\label{sec:intro:losses}
+
+\paragraph{Hand losses.} Following HMR-style regressors~\cite{kanazawa2018hmr}, HaMeR
+combines (i)~a parameter loss and a 3D keypoint loss when 3D ground truth exists,
+$\mathcal{L}_{3D}=\lVert\bm\theta-\bm\theta^\ast\rVert_2^2+\lVert\bm\beta-\bm\beta^\ast\rVert_2^2+\lVert\mathbf{X}-\mathbf{X}^\ast\rVert_1$;
+(ii)~a 2D reprojection loss $\mathcal{L}_{2D}=\lVert\pi(\mathbf{X})-\mathbf{x}^\ast\rVert_1$,
+applied to every image because it enforces image-space consistency and lets 2D-only
+datasets be used; and (iii)~an adversarial prior
+$\mathcal{L}_{adv}=\sum_k(D_k(\bm\Theta)-1)^2$ with discriminators on shape, pose and each
+joint angle that discourages implausible hands~\cite{pavlakos2024hamer}. Vertex losses on
+the MANO mesh and L1 rather than L2 keypoint losses (more robust to annotation outliers)
+are common variants.
+
+\paragraph{Object pose losses.} Translation is supervised with an L1/L2 loss.
+Rotation regression must cope with the representation: unit quaternions are a double cover
+of $SO(3)$, so a naive $\lVert\hat{\mathbf{q}}-\mathbf{q}\rVert^2$ penalizes the
+equivalent $-\mathbf{q}$; antipodal-invariant losses
+$\min(\lVert\hat{\mathbf{q}}-\mathbf{q}\rVert,\lVert\hat{\mathbf{q}}+\mathbf{q}\rVert)$ or
+$1-|\langle\hat{\mathbf{q}},\mathbf{q}\rangle|$ fix this, and the continuous 6D
+representation~\cite{zhou2019continuity} avoids the discontinuity altogether. Losses defined
+on the transformed model points (the PoseCNN point-matching loss~\cite{xiang2018posecnn})
+optimize a direct proxy of ADD and handle symmetric objects.
+
+\paragraph{Interaction losses.} Joint hand-object models add terms coupling the two
+estimates: a supervised relative translation between hand and object, a repulsion
+loss penalizing hand vertices inside the object and an attraction loss pulling likely
+contact regions (e.g., fingertips) onto the object surface~\cite{hasson2019obman}.
+ContactOpt~\cite{grady2021contactopt} goes further and refines the pose by optimization
+so that the realized contact matches a predicted contact map.
+
+\paragraph{Multi-task weighting.} The total objective is a weighted sum
+$\mathcal{L}=\sum_k\lambda_k\mathcal{L}_k$ (\cref{sec:hoi_model}, Eq.~1 of the project
+specification); since terms have different units (mm, radians, unitless), the weights
+$\lambda_k$ are hyper-parameters tuned on the validation split.
+
+% ------------------------------------------------------------------------------
+\subsection{Dense contact estimation and class imbalance}
+\label{sec:intro:contact}
+
+Dense hand contact is defined per MANO vertex, which works because MANO's fixed topology
+lets contact labels be computed from ground-truth meshes by thresholding the hand-to-object
+distance (5\,mm in our case, \cref{sec:contact}). ContactPose~\cite{brahmbhatt2020contactpose}
+captured real contact with thermal imaging, and ContactOpt~\cite{grady2021contactopt}
+learned to predict contact on hand and object point clouds. Estimating contact from a
+single image, as done by Jung and Lee~\cite{jung2026contact} (the reference paper of our
+extension), is challenging because the labels are \emph{imbalanced} in two ways. Most
+vertices are not in contact in a given frame (class imbalance: 10.55\% positives on our
+data, $\sim$1:8.5), and contact concentrates on a few regions such as fingertips and the
+palm, while other vertices are almost never touched (spatial imbalance). A plain BCE
+classifier is therefore biased towards predicting ``no contact''.
+To address this, \cite{jung2026contact} combines a sampling strategy that balances contact
+statistics across training samples with a vertex-level class-balanced loss that
+re-weights each vertex by its contact frequency over the dataset.
+\todo{verify the exact naming/formulation against the paper PDF before submission.}
+Generic remedies from dense prediction are also applicable: re-weighting positives in BCE
+(\texttt{pos\_weight} $=\#\text{neg}/\#\text{pos}$), the focal loss~\cite{lin2017focal},
+which down-weights easy (mostly negative) examples, and the Dice loss~\cite{milletari2016vnet},
+a differentiable surrogate of F1/IoU that is insensitive to the number of true negatives.
+\Cref{sec:contact} compares these options (including a per-vertex weighting inspired by
+\cite{jung2026contact}) for training ContactNet.

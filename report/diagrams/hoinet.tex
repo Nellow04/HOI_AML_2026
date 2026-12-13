@@ -1,0 +1,39 @@
+% HOINet architecture (Part 3) — TikZ draft by Track 4, to be aligned with models/hoi_net.py (owner: Alessio)
+\begin{tikzpicture}[
+  font=\footnotesize,
+  >={Stealth[length=2mm]},
+  blk/.style={draw, rounded corners=2pt, align=center, minimum height=8mm, inner sep=3pt},
+  frozen/.style={blk, fill=blue!8, draw=blue!50!black},
+  train/.style={blk, fill=orange!15, draw=orange!70!black},
+  io/.style={blk, fill=gray!8, draw=gray!60},
+  lab/.style={font=\scriptsize\itshape, text=gray!70!black},
+]
+  \node[io]     (img)  at (0,0)     {RGB hand crop\\(left hands flipped)};
+  \node[frozen] (vit)  at (2.9,0)   {HaMeR ViT-H\\backbone};
+  \node[frozen] (fmap) at (5.5,0)   {spatial tokens\\$H'{\times}W'{\times}1280$};
+  \node[train]  (pool) at (8.1,0)   {adaptive\\avg.\ pooling};
+  \node[io]     (meta) at (8.1,-1.6) {\texttt{crop\_meta}\\(bbox + focal)};
+  \node[train]  (proj) at (10.8,0)  {shared projection\\MLP $\to\mathbf{f}\in\R^{512}$};
+
+  \node[train]  (h1)   at (14.6,1.3)  {Hand head 1\\MANO $\bm\theta$, $\mathbf{t}_h$};
+  \node[train]  (h2)   at (14.6,0)    {Hand head 2\\21 rel.\ joints};
+  \node[train]  (obj)  at (14.6,-1.6) {Object head\\$\mathbf{t}_o$, $\mathbf{q}_o$ ($\lVert\mathbf{q}_o\rVert{=}1$)};
+  \node[train]  (emb)  at (14.6,-3.1) {class embedding};
+  \node[io]     (cls)  at (11.4,-3.1) {object class};
+
+  \draw[->] (img) -- (vit);
+  \draw[->] (vit) -- (fmap);
+  \draw[->] (fmap) -- (pool);
+  \draw[->] (pool) -- (proj);
+  \draw[->] (meta) -| (proj);
+  \draw[->] (proj.east) -- ++(5mm,0) |- (h1.west);
+  \draw[->] (proj.east) -- (h2.west);
+  \draw[->] (proj.east) -- ++(5mm,0) |- (obj.west);
+  \draw[->] (cls) -- (emb);
+  \draw[->] (emb) -- (obj);
+
+  \begin{scope}[on background layer]
+    \node[draw=blue!40, dashed, rounded corners, fit=(vit)(fmap), inner sep=5pt,
+          label={[lab]above:frozen}] {};
+  \end{scope}
+\end{tikzpicture}

@@ -1,0 +1,23 @@
+% Table 3b — ContactNet ablation on VALIDATION (class-imbalance losses x input features), owner: Francesco
+% Fill from W&B runs p4_contact_* (val/{precision,recall,f1,iou}_best and val/best_threshold).
+\begin{table*}[t]
+\centering
+\small
+\caption{ContactNet ablation on the \textbf{validation} split: training loss and input features. For each row, $\tau^\star$ maximizes the validation F1.}
+\label{tab:contact_ablation}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}llcccccc@{}}
+\toprule
+Loss & Input features & $\tau^\star$ & P$\uparrow$ & R$\uparrow$ & F1$\uparrow$ & IoU$\uparrow$ & F1@0.5$\uparrow$ \\
+\midrule
+BCE & $\mathbf{f}$ & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd \\
+Weighted BCE (scalar, $w{=}8.48$) & $\mathbf{f}$ & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd \\
+Weighted BCE (per-vertex) & $\mathbf{f}$ & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd \\
+Focal + Dice & $\mathbf{f}$ & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd \\
+\midrule
+best loss & $\mathbf{f}$ + obj.\ emb. & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd \\
+best loss & $\mathbf{f}$ + rel.\ pose & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd \\
+best loss & $\mathbf{f}$ + obj.\ emb.\ + rel.\ pose & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd \\
+\bottomrule
+\end{tabular}
+\end{table*}

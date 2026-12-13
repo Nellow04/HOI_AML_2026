@@ -26,6 +26,9 @@
   citecolor=green!45!black,
   urlcolor=blue!60!black
 ]{hyperref}
+\usepackage[capitalise,noabbrev]{cleveref}   % \cref (Sections 1 & 5)
+\usepackage{tikz}                              % architecture diagrams in diagrams/
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds,calc}
 
 % ==============================================================================
 % Clean Conference-Style Typography & Helper Macros
@@ -36,6 +39,8 @@
 \titlespacing*{\subsubsection}{0pt}{6pt plus 1pt minus 1pt}{2pt}
 
 \newcommand{\todo}[1]{\textcolor{red!75!black}{\textbf{[TODO: #1]}}}
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\mm}{\,\mathrm{mm}}
 \newcommand{\tbd}{\textcolor{gray}{\textit{TBD}}}
 
 % Safe figure include: renders the real image when present in `report/figures/`,
