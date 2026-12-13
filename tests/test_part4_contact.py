@@ -72,7 +72,8 @@ class MockHOINet(nn.Module):
     def extract_shared_features(self, image: torch.Tensor, crop_meta: torch.Tensor) -> torch.Tensor:
         return self.proj(torch.cat([self.backbone(image), crop_meta], dim=-1))
 
-    def forward(self, image, crop_meta, obj_class_idx):
+    def forward(self, image, crop_meta, obj_class_idx, is_left_hand=None):
+        self.last_is_left_hand = is_left_hand
         feat = self.extract_shared_features(image, crop_meta)
         hand = self.hand_head(feat)
         obj = self.obj_head(torch.cat([feat, self.obj_emb(obj_class_idx)], dim=-1))
@@ -93,6 +94,7 @@ def _dummy_batch(b: int = B, seed: int = 0) -> dict:
         "crop_meta": torch.randn(b, 7, generator=g),
         "obj_class_idx": torch.randint(0, 21, (b,), generator=g),
         "contact_mask": (torch.rand(b, NUM_MANO_VERTICES, generator=g) < 0.1055).float(),
+        "is_left_hand": torch.randint(0, 2, (b,), generator=g),
         "row_id": torch.arange(b) + seed * 100,
     }
 
@@ -196,6 +198,47 @@ def test_forward_from_features_matches_full_forward():
     feats = model.extract_features(batch["image"], batch["crop_meta"], batch["obj_class_idx"])
     cached = model.forward_from_features(feats["shared_feat"], batch["obj_class_idx"], feats["geo_feat"])
     assert torch.allclose(full, cached, atol=1e-6)
+
+
+def test_is_left_hand_is_forwarded_to_hoi_net():
+    hoi = MockHOINet()
+    model = ContactNet(hoi, use_rel_pose=True)
+    batch = _dummy_batch()
+    model(batch["image"], batch["crop_meta"], batch["obj_class_idx"], is_left_hand=batch["is_left_hand"])
+    assert torch.equal(hoi.last_is_left_hand, batch["is_left_hand"])
+    model(batch["image"], batch["crop_meta"], batch["obj_class_idx"])  # eval.py 3-argument form
+    assert hoi.last_is_left_hand is None
+
+
+def test_load_frozen_hoi_net_uses_checkpoint_model_cfg(tmp_path, monkeypatch):
+    """hoi_best.pth architecture (model_cfg) must override the baseline defaults; cached_only -> hamer."""
+    import types
+
+    from models.contact_net import hoi_cfg_from_checkpoint, load_frozen_hoi_net
+
+    seen = {}
+
+    def fake_build_hoi_model(cfg, device="cpu", attach_mano=True):
+        seen["model"] = dict(cfg["model"])
+        seen["attach_mano"] = attach_mano
+        return MockHOINet()
+
+    monkeypatch.setitem(sys.modules, "models.hoi_net", types.SimpleNamespace(build_hoi_model=fake_build_hoi_model))
+    ref = MockHOINet()
+    ckpt_path = tmp_path / "hoi_best.pth"
+    torch.save({"model_state_dict": ref.state_dict(),
+                "model_cfg": {"backbone_type": "cached_only", "use_crop_meta": True, "obj_rot_mode": "rot6d"}},
+               ckpt_path)
+
+    hoi = load_frozen_hoi_net({"model": {"use_crop_meta": False}, "contact": {}}, ckpt_path)
+    assert seen["model"] == {"backbone_type": "hamer", "use_crop_meta": True, "obj_rot_mode": "rot6d"}
+    assert seen["attach_mano"] is False
+    assert not hoi.training and all(not p.requires_grad for p in hoi.parameters())
+    for k, v in ref.state_dict().items():
+        assert torch.equal(hoi.state_dict()[k], v)
+    # No checkpoint metadata -> cfg untouched (copy, not in place)
+    base = {"model": {"use_crop_meta": False}}
+    assert hoi_cfg_from_checkpoint(base, {"state_dict": {}})["model"] == {"use_crop_meta": False}
 
 
 def test_build_contact_model_with_injected_hoi():
@@ -380,6 +423,8 @@ def test_contact_config_merges_over_base():
     assert c["loss_type"] in {"bce", "weighted_bce", "focal_dice"}
     assert c["latent_dim"] == 512 and min(c["threshold_sweep"]) == 0.1 and max(c["threshold_sweep"]) == 0.9
     assert "augmentation" in cfg["dataset"]  # base.yaml keys preserved
+    # Must match Track 3 HOINet (configs/hoi_*.yaml): left hands are not flipped
+    assert cfg["dataset"]["canonical_right_hand"] is False
 
 
 # ------------------------------------------------------------------------------

@@ -16,6 +16,9 @@ experiment:
   seed: 42
 
 dataset:
+  # MUST match the frozen Track 3 HOINet (configs/hoi_*.yaml): left hands are NOT flipped
+  # (keeps YCB object rotations proper, det(R) = +1). A mismatch silently corrupts ~50% of features.
+  canonical_right_hand: false
   # Optional explicit paths (otherwise resolved like eval.py: --index-path, $DEXYCB_CROPS_DIR, Drive)
   index_path: null
   contact_maps_path: null

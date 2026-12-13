@@ -111,7 +111,8 @@ def build_feature_cache(
         crop_meta = batch["crop_meta"].to(device, non_blocking=True)
         obj_idx = batch["obj_class_idx"].to(device, non_blocking=True)
         with torch.amp.autocast(device_type=device.type, dtype=amp_dtype, enabled=amp_dtype is not None):
-            feats = model.extract_features(image, crop_meta, obj_idx, need_geo=with_geo)
+            side = batch["is_left_hand"].to(device) if "is_left_hand" in batch else None
+            feats = model.extract_features(image, crop_meta, obj_idx, need_geo=with_geo, is_left_hand=side)
         entry = {
             "shared_feat": feats["shared_feat"].float().cpu(),
             "obj_class_idx": batch["obj_class_idx"].long().cpu(),
@@ -139,7 +140,8 @@ def _forward_contact_batch(model: ContactNet, batch: Mapping[str, torch.Tensor],
         return model.forward_from_features(batch["shared_feat"].to(device, non_blocking=True), obj_idx, geo)
     image = batch["image"].to(device, non_blocking=True)
     crop_meta = batch["crop_meta"].to(device, non_blocking=True)
-    return model(image, crop_meta, obj_idx)["contact_logits"]
+    side = batch["is_left_hand"].to(device, non_blocking=True) if "is_left_hand" in batch else None
+    return model(image, crop_meta, obj_idx, is_left_hand=side)["contact_logits"]
 
 
 def build_warmup_cosine_scheduler(
@@ -511,7 +513,7 @@ def train_contact(cfg: Dict[str, Any], args: Any) -> Dict[str, Any]:
         raise FileNotFoundError("contact_maps.npz not found (pass --contact-maps-path).")
 
     use_cache = bool(contact_cfg.get("cache_features", True))
-    canonical = bool(ds_cfg.get("canonical_right_hand", True))
+    canonical = bool(ds_cfg.get("canonical_right_hand", False))  # must match the frozen HOINet
 
     def _ds(split_name: str, augment: bool) -> DexYCBHOIDataset:
         return DexYCBHOIDataset(

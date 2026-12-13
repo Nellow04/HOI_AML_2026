@@ -20,18 +20,20 @@ $(\mathbf{R},\mathbf{t})$, both in camera coordinates. The label of vertex $i$ i
 y_i=\mathbf{1}\!\left[\,d\big(\mathbf{v}_i,\ \mathbf{R}\,\mathcal{O}+\mathbf{t}\big)\le\delta\,\right],
 \qquad \delta=5\mm ,
 \end{equation}
-where $d$ is the Euclidean point-to-surface distance from the vertex to the object mesh,
-computed in the canonical object frame (\cref{eq:hand_to_obj}, so the
-mesh is never copied) with a KD-tree over points sampled on the object surface, refined by an
-exact point-to-triangle query when the hand is close to the object
-(\texttt{data/active\_object.py}). The parameters that define the contact maps are therefore
+where $d$ is the Euclidean distance from the vertex to the object surface. Following the
+fast preprocessing mode used for our final maps (\texttt{--fast-kdtree}), hand vertices are
+mapped into the canonical object frame (\cref{eq:hand_to_obj}, so the mesh is never copied)
+and $d$ is the nearest-neighbour distance to 4{,}096 points sampled on the YCB model surface,
+queried with a \texttt{cKDTree} (no point-to-triangle refinement), which processes all
+58{,}160 scanned frames in under 4 minutes on a Colab T4 (\texttt{data/active\_object.py}).
+The parameters that define the contact maps are therefore
 (i)~the distance threshold $\delta=5\mm$ (upper end of the TA-approved 2--5\,mm range,
 identical to the active-object criterion of \cref{sec:dataset});
 (ii)~the hand model and topology (MANO, 778 vertices, subject-specific shape $\bm\beta$);
-(iii)~the object surface sampling used for the nearest-neighbour search (4{,}096 points per
-YCB model by default); and (iv)~the frame filter (only frames with
+(iii)~the object surface sampling (4{,}096 points per YCB model; with this density the
+point-sampled distance slightly over-estimates the true point-to-surface distance, making
+the labels marginally conservative); and (iv)~the frame filter (only frames with
 active contact are used, so every frame has at least one contact vertex).
-\todo{confirm with Nello whether the final \texttt{contact\_maps.npz} used the exact-surface or the dense KD-tree mode.}
 Across the 37{,}781 valid frames, on average \textbf{10.55\%} of the vertices are in contact,
 i.e., a $\sim$1:8.5 positive/negative ratio, with contact concentrated on fingertips and palm.
 \todo{add per-vertex contact-frequency heatmap (spatial imbalance) from the Train masks.}

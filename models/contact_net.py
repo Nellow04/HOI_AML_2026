@@ -170,8 +170,13 @@ class ContactNet(nn.Module):
         crop_meta: torch.Tensor,
         obj_class_idx: torch.Tensor | None = None,
         need_geo: bool | None = None,
+        is_left_hand: torch.Tensor | None = None,
     ) -> Dict[str, torch.Tensor]:
-        """Run the frozen HOINet; returns `shared_feat (B, 512)` and optionally `geo_feat (B, 7+P)`."""
+        """Run the frozen HOINet; returns `shared_feat (B, 512)` and optionally `geo_feat (B, 7+P)`.
+
+        `is_left_hand` is forwarded to `HOINet.forward` when given (needed if the HOINet uses a
+        hand-side embedding); `eval.py` calls the 3-argument form, which matches HOINet's default.
+        """
         if self.hoi_net is None:
             raise RuntimeError("ContactNet was built without `hoi_net`: use `forward_from_features(...)`.")
         need_geo = self.use_rel_pose if need_geo is None else bool(need_geo)
@@ -179,7 +184,8 @@ class ContactNet(nn.Module):
         if need_geo:
             if obj_class_idx is None:
                 raise ValueError("`obj_class_idx` is required to run the full HOINet forward (rel-pose).")
-            out = self.hoi_net(image, crop_meta, obj_class_idx)
+            kw = {"is_left_hand": is_left_hand} if is_left_hand is not None else {}
+            out = self.hoi_net(image, crop_meta, obj_class_idx, **kw)
             feats = {"shared_feat": out["shared_feat"].float(), "geo_feat": self.build_geo_feat(out)}
         elif hasattr(self.hoi_net, "extract_shared_features"):
             feats = {"shared_feat": self.hoi_net.extract_shared_features(image, crop_meta).float()}
@@ -214,8 +220,9 @@ class ContactNet(nn.Module):
         image: torch.Tensor,
         crop_meta: torch.Tensor,
         obj_class_idx: torch.Tensor | None = None,
+        is_left_hand: torch.Tensor | None = None,
     ) -> Dict[str, torch.Tensor]:
-        feats = self.extract_features(image, crop_meta, obj_class_idx)
+        feats = self.extract_features(image, crop_meta, obj_class_idx, is_left_hand=is_left_hand)
         logits = self.forward_from_features(feats["shared_feat"], obj_class_idx, feats.get("geo_feat"))
         return {"contact_logits": logits, "shared_feat": feats["shared_feat"]}
 
@@ -377,6 +384,25 @@ def _extract_state_dict(payload: Any) -> Mapping[str, torch.Tensor]:
     raise RuntimeError(f"Unsupported checkpoint payload type: {type(payload)}")
 
 
+def hoi_cfg_from_checkpoint(cfg: Mapping[str, Any], ckpt: Any) -> Dict[str, Any]:
+    """Return a copy of `cfg` whose `model:` section matches the architecture stored in the HOI checkpoint.
+
+    Track 3 saves `ckpt["model_cfg"]` (from `configs/hoi_*.yaml`) in every `.pth`; without it,
+    `build_hoi_model` would use the baseline defaults and `load_state_dict` would fail with size
+    mismatches on e.g. `hoi_best.pth` (`use_crop_meta`, `hand_residual`, `rot6d`). A checkpoint
+    trained on cached ViT features (`backbone_type: cached_only`) is rebuilt with the real HaMeR
+    backbone, since ContactNet consumes images.
+    """
+    hoi_cfg = dict(cfg)
+    model_cfg = dict(cfg.get("model", {}) or {})
+    if isinstance(ckpt, Mapping) and isinstance(ckpt.get("model_cfg"), Mapping):
+        model_cfg.update(ckpt["model_cfg"])
+    if str(model_cfg.get("backbone_type", "")).lower() == "cached_only":
+        model_cfg["backbone_type"] = "hamer"
+    hoi_cfg["model"] = model_cfg
+    return hoi_cfg
+
+
 def load_frozen_hoi_net(
     cfg: Mapping[str, Any],
     checkpoint_path: str | Path | None,
@@ -391,19 +417,26 @@ def load_frozen_hoi_net(
             "Merge Part 3 before training/evaluating ContactNet on real HOI features."
         ) from exc
 
-    if hasattr(hoi_mod, "build_hoi_model"):
-        model = hoi_mod.build_hoi_model(cfg, device=device)
-    else:
-        model = getattr(hoi_mod, "HOINet")(cfg)
+    ckpt = torch.load(str(checkpoint_path), map_location="cpu", weights_only=False) if checkpoint_path else None
+    hoi_cfg = hoi_cfg_from_checkpoint(cfg, ckpt)
 
-    if checkpoint_path:
-        ckpt = torch.load(str(checkpoint_path), map_location="cpu", weights_only=False)
+    if hasattr(hoi_mod, "build_hoi_model"):
+        try:  # ContactNet never needs the HOI mesh decoder -> skip the MANO layer when supported
+            model = hoi_mod.build_hoi_model(hoi_cfg, device=device, attach_mano=False)
+        except TypeError:
+            model = hoi_mod.build_hoi_model(hoi_cfg, device=device)
+    else:
+        model = getattr(hoi_mod, "HOINet")(hoi_cfg)
+
+    if ckpt is not None:
         res = model.load_state_dict(_extract_state_dict(ckpt), strict=False)
         n_missing, n_unexp = len(res.missing_keys), len(res.unexpected_keys)
-        if n_missing or n_unexp:
+        if n_unexp:
+            warnings.warn(f"[ContactNet] HOINet checkpoint {checkpoint_path}: {n_unexp} unexpected keys ignored.")
+        if n_missing:
             warnings.warn(
-                f"[ContactNet] HOINet checkpoint {checkpoint_path}: {n_missing} missing / {n_unexp} unexpected keys "
-                "(expected only if the frozen ViT-H is loaded separately from HaMeR weights)."
+                f"[ContactNet] HOINet checkpoint {checkpoint_path}: {n_missing} keys not in the checkpoint "
+                "(expected for the frozen ViT-H, which is loaded from the HaMeR weights)."
             )
     else:
         warnings.warn("[ContactNet] No HOINet checkpoint given: contact head will sit on an UNTRAINED HOINet.")

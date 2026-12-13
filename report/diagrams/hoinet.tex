@@ -8,7 +8,7 @@
   io/.style={blk, fill=gray!8, draw=gray!60},
   lab/.style={font=\scriptsize\itshape, text=gray!70!black},
 ]
-  \node[io]     (img)  at (0,0)     {RGB hand crop\\(left hands flipped)};
+  \node[io]     (img)  at (0,0)     {RGB hand crop\\($256{\times}256$)};
   \node[frozen] (vit)  at (2.9,0)   {HaMeR ViT-H\\backbone};
   \node[frozen] (fmap) at (5.5,0)   {spatial tokens\\$H'{\times}W'{\times}1280$};
   \node[train]  (pool) at (8.1,0)   {adaptive\\avg.\ pooling};
