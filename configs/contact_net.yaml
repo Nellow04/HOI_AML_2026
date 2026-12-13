@@ -1,0 +1,82 @@
+# ==============================================================================
+# Part 4 — ContactNet (Contact Pose Estimation, Ref. [8]) — deep-merged over base.yaml
+# ==============================================================================
+# Train (Val-only model selection — NEVER --split test during tuning, Lab 4):
+#   python -m models.contact_trainer --config configs/contact_net.yaml --profile colab_t4 \
+#       --hoi-checkpoint /content/drive/MyDrive/HOI_AML_2026/checkpoints/hoi_mvp.pth \
+#       --loss-type focal_dice --run-name focal_dice
+# Resume after a Colab disconnect:
+#   python -m models.contact_trainer --config configs/contact_net.yaml \
+#       --resume /content/drive/MyDrive/HOI_AML_2026/checkpoints/contact/p4_contact_focal_dice/contact_last.pth
+# Final Table 3 (Wave 3, ONCE): eval.py --task contact --config configs/contact_net.yaml \
+#       --checkpoint <contact_best.pth> --split test --contact-threshold <best tau on Val>
+
+experiment:
+  name: "p4_contact"
+  seed: 42
+
+dataset:
+  # MUST match the frozen Track 3 HOINet (configs/hoi_*.yaml): left hands are NOT flipped
+  # (keeps YCB object rotations proper, det(R) = +1). A mismatch silently corrupts ~50% of features.
+  canonical_right_hand: false
+  # Optional explicit paths (otherwise resolved like eval.py: --index-path, $DEXYCB_CROPS_DIR, Drive)
+  index_path: null
+  contact_maps_path: null
+
+contact:
+  # Frozen Part 3 backbone (Gate 2: swap hoi_mvp.pth -> hoi_best.pth for the final Table 3 run)
+  hoi_checkpoint: "${HOI_CHECKPOINT:-/content/drive/MyDrive/HOI_AML_2026/checkpoints/hoi_mvp.pth}"
+  latent_dim: 512                     # Locked HOINet.LATENT_DIM contract
+
+  # ---------------- Input-feature ablation ----------------
+  use_obj_embedding: false            # concat nn.Embedding(21, obj_emb_dim)(obj_class_idx)
+  obj_emb_dim: 32
+  use_rel_pose: false                 # concat proj([obj_trans - mano_trans, obj_quat, mano_pose]) predicted by HOINet
+  mano_pose_dim: 48                   # must match HOINet `mano_pose` output size
+  rel_pose_proj_dim: 64
+
+  head:
+    hidden_dims: [512, 512]           # Linear -> LayerNorm -> GELU -> Dropout (x2) -> Linear(778)
+    dropout: 0.1
+    prior_init: true                  # classifier bias = logit(contact_prior)
+
+  # ---------------- Class-imbalance ablation (Ref. [8]) ----------------
+  contact_prior: 0.1055               # Phase 1: mean contact-vertex ratio (~1 : 8.5)
+  loss_type: "bce"                    # bce | weighted_bce | focal_dice
+  loss:
+    pos_weight: "auto"                # weighted_bce: number, or "auto" (estimated on Train masks)
+    pos_weight_mode: "scalar"         # scalar (#neg/#pos ~ 8.48) | per_vertex (778 weights, vertex-level balancing)
+    pos_weight_max: 50.0              # clip for rarely-touched vertices in per_vertex mode
+    focal_alpha: 0.75                 # weight of the positive (contact) class in the focal term
+    focal_gamma: 2.0
+    focal_weight: 1.0
+    dice_weight: 1.0
+    dice_smooth: 1.0
+
+  # ---------------- Decision threshold tau (tuned on Val ONLY) ----------------
+  threshold_sweep: [0.1, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4, 0.45, 0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9]
+  select_metric: "f1"                 # f1 | iou  (best checkpoint = max over tau of this metric on Val)
+
+  # ---------------- Optimization ----------------
+  training:
+    epochs: 30
+    batch_size: 256                   # head-only training on cached features (image mode uses hardware batch)
+    lr: 1.0e-3
+    weight_decay: 1.0e-4
+    warmup_epochs: 1
+    min_lr_ratio: 0.05
+    grad_clip_norm: 1.0
+    log_every_steps: 50
+
+  # Frozen HOINet => features are deterministic without augmentation. Caching them once
+  # (~1 ViT-H pass over Train + Val) makes every loss / feature ablation run in seconds.
+  # Set to false to train end-to-end on augmented images (slower: ViT-H forward every step).
+  cache_features: true
+  feature_cache_dir: null             # default: <output_dir>/contact/feature_cache
+  ckpt_subdir: "contact"              # checkpoints -> <output_dir>/contact/<run_name>/contact_{last,best}.pth
+
+evaluation:
+  contact_threshold: 0.5              # overwrite with the best tau found on Val before the final test run
+
+checkpointing:
+  keep_best_metric: "val/f1_best"

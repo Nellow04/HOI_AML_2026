@@ -1,0 +1,50 @@
+% ContactNet architecture (Part 4) — TikZ, included from sections/05_contact.tex
+% Frozen blocks are blue; trainable blocks are orange; dashed = optional ablation inputs.
+\begin{tikzpicture}[
+  font=\footnotesize,
+  >={Stealth[length=2mm]},
+  blk/.style={draw, rounded corners=2pt, align=center, minimum height=8mm, inner sep=3pt},
+  frozen/.style={blk, fill=blue!8, draw=blue!50!black},
+  train/.style={blk, fill=orange!15, draw=orange!70!black},
+  io/.style={blk, fill=gray!8, draw=gray!60},
+  opt/.style={train, dashed},
+  lab/.style={font=\scriptsize\itshape, text=gray!70!black},
+]
+  % --- main row (y = 0) ---
+  \node[io]     (img)    at (0,0)     {RGB hand crop\\\texttt{crop\_meta}};
+  \node[frozen] (hoi)    at (3.1,0)   {\textbf{HOINet} (Part 3)\\ViT-H + pooling\\+ shared projection};
+  \node[frozen] (feat)   at (6.0,0)   {shared feature\\$\mathbf{f}\in\R^{512}$};
+  \node[draw, circle, inner sep=1pt] (cat) at (11.4,0) {$\oplus$};
+  \node[train]  (mlp)    at (14.5,0)  {MLP head\\$[\text{Linear}\to\text{LN}\to\text{GELU}\to\text{Dropout}]{\times}2$\\512 hidden units};
+  \node[train]  (out)    at (18.0,0)  {Linear\\$\to 778$};
+  \node[io]     (logits) at (20.3,0)  {contact logits\\$\mathbf{z}\in\R^{778}$};
+  \node[io]     (map)    at (20.3,-1.9) {$\sigma(\mathbf{z})\ge\tau$\\per-vertex\\contact map};
+  \node[io, fill=red!6, draw=red!50!black] (loss) at (20.3,-3.6) {$\mathcal{L}$: BCE / w-BCE /\\Focal + Dice\\vs.\ GT ($\le 5$\,mm)};
+
+  % --- optional branches ---
+  \node[frozen] (pose)   at (6.0,-1.6) {pose heads\\$\hat{\mathbf{t}}_o-\hat{\mathbf{t}}_h,\ \hat{\mathbf{q}}_o,\ \hat{\bm\theta}$};
+  \node[opt]    (proj)   at (9.4,-1.6) {Linear$\to$LN$\to$GELU\\$55\to 64$};
+  \node[io]     (cls)    at (0,-3.2)   {object class\\$c\in\{0,\dots,20\}$};
+  \node[opt]    (emb)    at (9.4,-3.2) {Embedding\\$21\to 32$};
+
+  \draw[->] (img) -- (hoi);
+  \draw[->] (hoi) -- (feat);
+  \draw[->] (hoi.south) |- (pose.west);
+  \draw[->] (feat) -- (cat);
+  \draw[->, dashed] (pose) -- (proj);
+  \draw[->, dashed] (proj.east) -| ([xshift=-1.3mm]cat.south);
+  \draw[->, dashed] (cls) -- (emb);
+  \draw[->, dashed] (emb.east) -| ([xshift=1.3mm]cat.south);
+  \draw[->] (cat) -- (mlp);
+  \draw[->] (mlp) -- (out);
+  \draw[->] (out) -- (logits);
+  \draw[->] (logits) -- (map);
+  \draw[->, red!50!black] (logits.east) -- ++(4mm,0) |- (loss.east);
+
+  \begin{scope}[on background layer]
+    \node[draw=blue!40, dashed, rounded corners, fit=(hoi)(feat)(pose), inner sep=5pt,
+          label={[lab]above:frozen (eval mode, no gradient)}] {};
+    \node[draw=orange!60, dashed, rounded corners, fit=(proj)(emb)(cat)(mlp)(out), inner sep=5pt,
+          label={[lab]above:trainable (head only)}] {};
+  \end{scope}
+\end{tikzpicture}
