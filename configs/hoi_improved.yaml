@@ -1,0 +1,66 @@
+# ==============================================================================
+# Part 3 — HOI Improved Configuration (`hoi_best.pth` -> Gate 2)
+# ==============================================================================
+# Inherits from `configs/base.yaml` and enables targeted geometric improvements
+# designed to beat ALL 10 Table 2 Baseline metrics on Validation:
+#   1. CLIFF-style `crop_meta` conditioning + pinhole ray back-projection (cuts MPVPE/MPJPE/ADD)
+#   2. Hand-anchored residual object translation (`hand_residual`) exploiting <= 5 mm contact
+#   3. Continuous 6D object rotation (`rot6d`) + antipodal-safe rotation loss
+#   4. Differentiable YCB surface point-cloud loss (direct proxy for ADD)
+#   5. 2D camera reprojection consistency + lightweight penetration penalty (keeps PD < 2.0 mm)
+
+experiment:
+  name: "p3_hoi_improved"
+  seed: 42
+
+dataset:
+  # Keep camera-space left/right geometry un-flipped so 3-arg `eval.py --task hoi`
+  # (`model(images, crop_meta, obj_class_idx)`) matches `train.py` identically.
+  canonical_right_hand: false
+
+model:
+  backbone_type: "hamer"
+  backbone_dim: 1280
+  proj_hidden_dim: 1024
+  head_hidden_dim: 512
+  obj_emb_dim: 64
+  use_hand_side_emb: false
+  dropout: 0.1
+  use_crop_meta: true             # CLIFF-style crop center/scale/focal conditioning
+  use_cliff_trans: true           # Exact pinhole ray back-projection for global hand translation
+  obj_trans_mode: "hand_residual" # Predict object offset relative to hand anchor
+  obj_rot_mode: "rot6d"           # Zhou et al. continuous 6D rotation -> SO(3) -> unit quaternion
+  default_depth_m: 0.65
+  joints_source: "rel_head"       # Matches `eval.py` (`hand_joints_3d_rel + wrist_mano`)
+
+loss:
+  coord_loss_type: "smooth_l1"    # Outlier-robust with strong millimeter-scale gradients
+  rot_loss_type: "antipodal_mse"  # Invariant to quaternion double-cover (q == -q)
+  w_mano_pose: 1.0
+  w_mano_trans: 20.0
+  w_mesh_verts: 25.0
+  w_mano_joints: 25.0
+  w_joints_rel: 20.0
+  w_obj_trans: 20.0
+  w_obj_rot: 2.0
+  w_rel_trans: 25.0
+  w_obj_points_add: 15.0          # Differentiable 256-point YCB surface ADD loss
+  num_obj_points: 256
+  use_symmetric_adds: false       # Matches standard Table 2 ADD (set true for ADD-S ablation)
+  w_reproj_2d: 5.0                # 2D image-plane consistency via camera intrinsics K
+  w_penetration: 25.0             # Mild L1 penetration penalty in meters (target PD < 2.0 mm)
+  penetration_margin_m: 0.002
+
+training:
+  epochs: 50
+  lr: 3.0e-4
+  min_lr: 1.0e-6
+  weight_decay: 1.0e-4
+  warmup_epochs: 3
+  grad_clip_norm: 1.0
+  eval_pd_every: 5
+  checkpoint_prefix: "hoi_best"   # Saves `hoi_best_last.pth` & `hoi_best.pth` to OUTPUT_DIR
+
+checkpointing:
+  save_every_epoch: true
+  keep_best_metric: "val/mpvpe"
