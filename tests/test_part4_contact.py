@@ -99,6 +99,14 @@ def _dummy_batch(b: int = B, seed: int = 0) -> dict:
     }
 
 
+def _patch_hoi_module(monkeypatch, fake) -> None:
+    """Replace `models.hoi_net` everywhere `from models import hoi_net` can find it (works with Track 3 merged)."""
+    import models
+
+    monkeypatch.setitem(sys.modules, "models.hoi_net", fake)
+    monkeypatch.setattr(models, "hoi_net", fake, raising=False)
+
+
 class _DummyContactDataset(Dataset):
     def __init__(self, n: int = 12, seed: int = 0) -> None:
         self.items = [{k: v[0] for k, v in _dummy_batch(1, seed=seed + i).items()} for i in range(n)]
@@ -223,7 +231,7 @@ def test_load_frozen_hoi_net_uses_checkpoint_model_cfg(tmp_path, monkeypatch):
         seen["attach_mano"] = attach_mano
         return MockHOINet()
 
-    monkeypatch.setitem(sys.modules, "models.hoi_net", types.SimpleNamespace(build_hoi_model=fake_build_hoi_model))
+    _patch_hoi_module(monkeypatch, types.SimpleNamespace(build_hoi_model=fake_build_hoi_model))
     ref = MockHOINet()
     ckpt_path = tmp_path / "hoi_best.pth"
     torch.save({"model_state_dict": ref.state_dict(),
@@ -492,7 +500,7 @@ def _fake_hoi_module(monkeypatch):
         built.append(m)
         return m
 
-    monkeypatch.setitem(sys.modules, "models.hoi_net", types.SimpleNamespace(build_hoi_model=fake_build_hoi_model))
+    _patch_hoi_module(monkeypatch, types.SimpleNamespace(build_hoi_model=fake_build_hoi_model))
     return built
 
 
