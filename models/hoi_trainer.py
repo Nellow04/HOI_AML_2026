@@ -156,9 +156,16 @@ def save_hoi_checkpoint(
         "loss_cfg": cfg.get("loss", {}),
         "val_metrics": val_metrics or {},
     }
-    tmp = out_path.with_suffix(out_path.suffix + ".tmp")
-    torch.save(payload, tmp)
-    tmp.replace(out_path)
+    # Google Drive FUSE creates duplicate files with identical names when
+    # renaming `.tmp -> .pth` inside shared folders, causing DriveFS desyncs.
+    # Overwriting in-place updates the single Drive file revision cleanly.
+    if "/content/drive" in str(out_path).replace("\\", "/"):
+        with out_path.open("wb") as f:
+            torch.save(payload, f)
+    else:
+        tmp = out_path.with_suffix(out_path.suffix + ".tmp")
+        torch.save(payload, tmp)
+        tmp.replace(out_path)
 
 
 def load_hoi_checkpoint(
@@ -219,10 +226,18 @@ def build_optimizer_and_scheduler(
     return optimizer, torch.optim.lr_scheduler.LambdaLR(optimizer, lr_lambda=_lr_lambda)
 
 
-def _forward_batch(model: torch.nn.Module, batch: Dict[str, torch.Tensor], device: torch.device) -> Dict[str, torch.Tensor]:
+def _forward_batch(
+    model: torch.nn.Module,
+    batch: Dict[str, torch.Tensor],
+    device: torch.device,
+    cached_feat_noise_std: float = 0.0,
+) -> Dict[str, torch.Tensor]:
     cached = batch.get("cached_vit_feat")
     image = None if cached is not None else batch["image"].to(device, non_blocking=True)
     cached_t = cached.to(device, non_blocking=True) if cached is not None else None
+    if cached_t is not None and model.training and cached_feat_noise_std > 0.0:
+        feat_scale = cached_t.detach().float().std().clamp(min=1e-6)
+        cached_t = cached_t + (cached_feat_noise_std * feat_scale) * torch.randn_like(cached_t)
     return model(
         image=image,
         crop_meta=batch["crop_meta"].to(device, non_blocking=True),
@@ -264,6 +279,7 @@ def train_one_epoch(
     grad_accum_steps: int = 1,
     grad_clip_norm: float = 1.0,
     max_steps: Optional[int] = None,
+    cached_feat_noise_std: float = 0.0,
 ) -> Dict[str, float]:
     """Run one training epoch with AMP, gradient accumulation, and clipping."""
     model.train()
@@ -283,7 +299,7 @@ def train_one_epoch(
             break
 
         with torch.amp.autocast(device_type=device.type, dtype=amp_dtype, enabled=use_amp):
-            preds = _forward_batch(model, batch, device)
+            preds = _forward_batch(model, batch, device, cached_feat_noise_std=cached_feat_noise_std)
             total_loss, loss_dict = criterion(preds, batch)
             if not torch.isfinite(total_loss):
                 raise FloatingPointError(f"Non-finite HOI training loss at step {step}: {loss_dict}")
@@ -421,6 +437,7 @@ def run_hoi_training(
     grad_accum = int(grad_accum_override if grad_accum_override is not None else hw.get("grad_accum_steps", 1))
     best_key = str(ckpt_cfg.get("keep_best_metric", "val/mpvpe")).replace("val/", "")
     eval_pd_every = int(tcfg.get("eval_pd_every", 5))
+    cached_feat_noise_std = float(tcfg.get("cached_feat_noise_std", 0.0))
 
     optimizer, scheduler = build_optimizer_and_scheduler(model, cfg, total_epochs=total_epochs)
     use_scaler = amp_dtype == torch.float16 and device.type == "cuda"
@@ -444,6 +461,7 @@ def run_hoi_training(
             grad_accum_steps=grad_accum,
             grad_clip_norm=float(tcfg.get("grad_clip_norm", 1.0)),
             max_steps=max_train_steps,
+            cached_feat_noise_std=cached_feat_noise_std,
         )
         scheduler.step()
 
@@ -530,11 +548,15 @@ def train_hoi_from_config(
     train_ds: Dataset = DexYCBHOIDataset(split="train", aug_cfg=None if use_cached else ds_cfg.get("augmentation"), **common_ds_kwargs)
     val_ds: Dataset = DexYCBHOIDataset(split="val", aug_cfg=None, **common_ds_kwargs)
 
+    build_cfg = cfg
     if use_cached:
         cdir = Path(args.cached_features_dir)
         train_ds = CachedFeatureDataset(train_ds, cdir / "vit_pooled_train.npz")
         val_ds = CachedFeatureDataset(val_ds, cdir / "vit_pooled_val.npz")
-        cfg.setdefault("model", {})["backbone_type"] = "cached_only"
+        # Build HOINet without loading ViT-H weights during cached-feature training,
+        # while keeping original `cfg["model"]["backbone_type"]` ("hamer") in saved checkpoints.
+        build_cfg = dict(cfg)
+        build_cfg["model"] = dict(cfg.get("model", {}), backbone_type="cached_only")
         print(f"[hoi_trainer] Using pre-cached frozen ViT-H features from {cdir}")
 
     nw = int(hw.get("num_workers", 2))
@@ -546,7 +568,7 @@ def train_hoi_from_config(
     train_loader = DataLoader(train_ds, batch_size=bs_train, shuffle=True, num_workers=nw, pin_memory=pin, persistent_workers=persist, drop_last=True)
     val_loader = DataLoader(val_ds, batch_size=bs_eval, shuffle=False, num_workers=nw, pin_memory=pin, persistent_workers=persist, drop_last=False)
 
-    model = build_hoi_model(cfg, device=device, attach_mano=True)
+    model = build_hoi_model(build_cfg, device=device, attach_mano=True)
     criterion = build_hoi_loss(cfg, device=device, mano_layer=model.mano_layer)
     ycb_cache = YCBModelCache(paths["models_dir"]) if paths["models_dir"].exists() else None
 

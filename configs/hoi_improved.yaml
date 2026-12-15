@@ -25,7 +25,7 @@ model:
   head_hidden_dim: 512
   obj_emb_dim: 64
   use_hand_side_emb: false
-  dropout: 0.1
+  dropout: 0.2                    # Stronger regularization against train-sequence overfitting
   use_crop_meta: true             # CLIFF-style crop center/scale/focal conditioning
   use_cliff_trans: true           # Exact pinhole ray back-projection for global hand translation
   obj_trans_mode: "hand_residual" # Predict object offset relative to hand anchor
@@ -52,13 +52,14 @@ loss:
   penetration_margin_m: 0.002
 
 training:
-  epochs: 50
+  epochs: 40
   lr: 3.0e-4
   min_lr: 1.0e-6
-  weight_decay: 1.0e-4
+  weight_decay: 1.0e-3            # AdamW regularization for MLP heads on frozen ViT features
   warmup_epochs: 3
   grad_clip_norm: 1.0
-  eval_pd_every: 5
+  cached_feat_noise_std: 0.03     # Mild scale-invariant feature jitter when using cached ViT-H
+  eval_pd_every: 0                # Skip slow CPU trimesh PD during training; compute once in eval.py
   checkpoint_prefix: "hoi_best"   # Saves `hoi_best_last.pth` & `hoi_best.pth` to OUTPUT_DIR
 
 checkpointing:
