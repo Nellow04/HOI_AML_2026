@@ -61,6 +61,17 @@ def parse_args() -> argparse.Namespace:
         default=None,
         help="(task=hoi) Optional directory containing `vit_pooled_{train,val}.npz` from scripts/cache_vit_features.py.",
     )
+    parser.add_argument(
+        "--init-hand-from",
+        type=str,
+        default=None,
+        help="(task=hoi) Optional Stage-1 checkpoint (.pth) to initialize shared encoder & hand heads.",
+    )
+    parser.add_argument(
+        "--freeze-hand",
+        action="store_true",
+        help="(task=hoi) Freeze shared encoder & hand heads during Stage-2 object/contact refinement.",
+    )
     return parser.parse_args()
 
 

@@ -285,7 +285,7 @@ class HOIMultiTaskLoss(nn.Module):
             and pred_obj_t is not None
             and obj_cls is not None
         ):
-            hv_sub = hv_scaled[:, ::2, :]  # (B, 389, 3) dense coverage of fingertips & palm
+            hv_sub = hv_scaled[:, ::4, :]  # (B, 195, 3) fast vectorized fingertip & palm coverage
             hv_obj = torch.bmm(hv_sub - pred_obj_t.float().unsqueeze(1), pred_obj_R.float())
 
             canon_pts = self.obj_points_bank[obj_cls]  # (B, M, 3)
@@ -296,8 +296,8 @@ class HOIMultiTaskLoss(nn.Module):
             nearest_p = canon_pts[batch_idx, nn_idx]
             nearest_n = canon_nrm[batch_idx, nn_idx]
 
-            # Positive signed depth inside watertight object surface
-            signed_in = -((hv_obj - nearest_p) * nearest_n).sum(dim=-1)
+            # Positive signed depth inside watertight object surface (clamped against outlier spikes)
+            signed_in = (-((hv_obj - nearest_p) * nearest_n).sum(dim=-1)).clamp(max=0.06)
             bmin = self.obj_bbox_min[obj_cls].unsqueeze(1) - 0.002
             bmax = self.obj_bbox_max[obj_cls].unsqueeze(1) + 0.002
             in_bbox = ((hv_obj >= bmin) & (hv_obj <= bmax)).all(dim=-1)

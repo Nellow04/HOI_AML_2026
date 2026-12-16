@@ -413,6 +413,38 @@ class TestTrainingAndCheckpointResume(unittest.TestCase):
         with self.assertRaises(FloatingPointError):
             train_one_epoch(model, _NaNCriterion(), loader, opt, None, torch.device("cpu"), None)
 
+    def test_stage2_init_and_freeze_hand_keeps_hand_weights_exact(self) -> None:
+        from models.hoi_trainer import init_hand_from_checkpoint
+
+        cfg_v1 = load_config("configs/hoi_improved.yaml", profile="cpu_debug")
+        cfg_v1["model"]["use_obj_rgb_branch"] = False
+        cfg_v1["model"]["obj_use_hand_pose"] = False
+        m1 = build_hoi_model(cfg_v1, device="cpu", use_mock_backbone=True, use_mock_mano=True)
+
+        cfg_v2 = load_config("configs/hoi_improved.yaml", profile="cpu_debug")
+        m2 = build_hoi_model(cfg_v2, device="cpu", use_mock_backbone=True, use_mock_mano=True)
+        crit = build_hoi_loss(cfg_v2, device="cpu", mano_layer=m2.mano_layer, use_mock_ycb_points=True)
+        loader = DataLoader(_SyntheticHOIDataset(4), batch_size=2)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            s1_path = Path(tmp) / "stage1.pth"
+            torch.save({"model_state_dict": extract_trainable_state_dict(m1)}, s1_path)
+            n_loaded = init_hand_from_checkpoint(s1_path, m2, freeze_hand=True, map_location="cpu")
+            self.assertGreater(n_loaded, 10)
+
+            hand_before = {k: v.clone() for k, v in m2.hand_pose_head.state_dict().items()}
+            obj_before = {k: v.clone() for k, v in m2.object_pose_head.state_dict().items()}
+            run_hoi_training(
+                cfg=cfg_v2, model=m2, criterion=crit, train_loader=loader, val_loader=loader,
+                device=torch.device("cpu"), amp_dtype=None, output_dir=Path(tmp), epochs_override=1,
+            )
+            for k, v in hand_before.items():
+                self.assertTrue(torch.equal(v, m2.hand_pose_head.state_dict()[k]), f"Frozen hand changed: {k}")
+            self.assertTrue(
+                any(not torch.equal(v, m2.object_pose_head.state_dict()[k]) for k, v in obj_before.items()),
+                "ObjectPoseHead did not update during Stage-2 training",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

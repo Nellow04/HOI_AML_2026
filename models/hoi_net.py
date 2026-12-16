@@ -403,6 +403,7 @@ class HOINet(nn.Module):
         self.canonical_right_hand_unflip = bool(canonical_right_hand_unflip)
         self.mano_layer = mano_layer
         self.joints_source = joints_source
+        self._hand_frozen = False
 
         self.encoder = SharedFeatureEncoder(
             backbone=backbone,
@@ -456,9 +457,22 @@ class HOINet(nn.Module):
     def backbone(self) -> Optional[nn.Module]:
         return self.encoder.backbone
 
+    def freeze_hand_modules(self) -> None:
+        """Freeze shared ViT projection and hand heads for Stage-2 object/contact refinement."""
+        self._hand_frozen = True
+        for mod in (self.encoder, self.hand_pose_head, self.hand_joints_head, self.hand_side_emb):
+            if mod is not None:
+                for p in mod.parameters():
+                    p.requires_grad = False
+                mod.eval()
+
     def train(self, mode: bool = True) -> "HOINet":
         super().train(mode)
         self.encoder.train(mode)
+        if self._hand_frozen:
+            for mod in (self.encoder, self.hand_pose_head, self.hand_joints_head, self.hand_side_emb):
+                if mod is not None:
+                    mod.eval()
         if self.obj_rgb_encoder is not None:
             self.obj_rgb_encoder.train(mode)
         if self.mano_layer is not None:
@@ -531,7 +545,8 @@ class HOINet(nn.Module):
 
         # 4) Optional differentiable MANO mesh & absolute 21-joint reconstruction
         if self.mano_layer is not None:
-            verts_3d, joints_mano = self.mano_layer(mano_pose, mano_trans, mano_betas=mano_betas, is_left_hand=side_idx)
+            with torch.set_grad_enabled(not self._hand_frozen and torch.is_grad_enabled()):
+                verts_3d, joints_mano = self.mano_layer(mano_pose, mano_trans, mano_betas=mano_betas, is_left_hand=side_idx)
             joints_rel_abs = joints_mano[:, 0:1, :] + hand_joints_3d_rel.float()
             joints_3d = joints_mano if self.joints_source == "mano" else (joints_rel_abs if self.joints_source == "rel_head" else 0.5 * (joints_mano + joints_rel_abs))
             outputs.update({"hand_verts_3d": verts_3d, "hand_joints_3d_mano": joints_mano, "hand_joints_3d": joints_3d})

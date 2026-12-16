@@ -24,6 +24,7 @@ from utils.metrics import HOIMetricAccumulator
 
 # Frozen submodules omitted from `.pth` checkpoints (saves ~2.4 GB per checkpoint on Drive)
 _FROZEN_CKPT_PREFIXES = ("encoder.backbone.", "mano_layer.")
+_HAND_STAGE1_PREFIXES = ("encoder.", "hand_pose_head.", "hand_joints_head.", "hand_side_emb.")
 
 
 class CachedFeatureDataset(Dataset):
@@ -194,6 +195,26 @@ def load_hoi_checkpoint(
         scaler.load_state_dict(ckpt["scaler_state_dict"])
 
     return int(ckpt.get("epoch", 0)) + 1, float(ckpt.get("best_metric", float("inf")))
+
+
+def init_hand_from_checkpoint(
+    path: Path | str,
+    model: torch.nn.Module,
+    freeze_hand: bool = False,
+    map_location: torch.device | str = "cpu",
+) -> int:
+    """Load Stage-1 encoder & hand-head weights into `HOINet` (and optionally freeze them)."""
+    ckpt = torch.load(str(path), map_location=map_location, weights_only=False)
+    sd = ckpt.get("model_state_dict", ckpt)
+    hand_sd = {k: v for k, v in sd.items() if k.startswith(_HAND_STAGE1_PREFIXES) and not k.startswith(_FROZEN_CKPT_PREFIXES)}
+    if not hand_sd:
+        raise RuntimeError(f"No Stage-1 hand keys found in {path}")
+    incomp = model.load_state_dict(hand_sd, strict=False)
+    if incomp.unexpected_keys:
+        raise RuntimeError(f"Unexpected Stage-1 hand keys: {incomp.unexpected_keys}")
+    if freeze_hand and hasattr(model, "freeze_hand_modules"):
+        model.freeze_hand_modules()
+    return len(hand_sd)
 
 
 # ==============================================================================
@@ -566,9 +587,10 @@ def train_hoi_from_config(
         crops_dir=args.crops_dir,
     )
     if use_cached and need_rgb_with_cache:
-        # Photometric / erasing augs stay active for ObjectRGBEncoder while bbox stays aligned with cached ViT-H
+        # Fast photometric/erasing augs for ObjectRGBEncoder (skip slow CPU blur/sharpness & bbox jitter)
         raw_aug = ds_cfg.get("augmentation") or {}
-        train_aug = {k: v for k, v in raw_aug.items() if k != "crop_bbox_jitter"}
+        _skip_augs = {"crop_bbox_jitter", "gaussian_blur", "random_adjust_sharpness"}
+        train_aug = {k: v for k, v in raw_aug.items() if k not in _skip_augs}
     elif use_cached:
         train_aug = None
     else:
@@ -599,6 +621,15 @@ def train_hoi_from_config(
     val_loader = DataLoader(val_ds, batch_size=bs_eval, shuffle=False, num_workers=nw, pin_memory=pin, persistent_workers=persist, drop_last=False)
 
     model = build_hoi_model(build_cfg, device=device, attach_mano=True)
+    init_hand_path = getattr(args, "init_hand_from", None)
+    freeze_hand = bool(getattr(args, "freeze_hand", False))
+    if init_hand_path and not args.resume:
+        n_loaded = init_hand_from_checkpoint(init_hand_path, model, freeze_hand=freeze_hand, map_location=device)
+        print(f"[hoi_trainer] Loaded {n_loaded} Stage-1 hand tensors from {init_hand_path} (freeze_hand={freeze_hand})")
+    elif freeze_hand and hasattr(model, "freeze_hand_modules"):
+        model.freeze_hand_modules()
+        print("[hoi_trainer] Frozen Stage-1 hand modules for Stage-2 object refinement.")
+
     criterion = build_hoi_loss(cfg, device=device, mano_layer=model.mano_layer)
     ycb_cache = YCBModelCache(paths["models_dir"]) if paths["models_dir"].exists() else None
 

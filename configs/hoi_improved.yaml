@@ -49,23 +49,23 @@ loss:
   w_obj_trans: 25.0
   w_obj_rot: 3.0
   w_rel_trans: 25.0
-  w_obj_points_add: 25.0          # Differentiable 512-point YCB surface ADD loss
-  num_obj_points: 512
+  w_obj_points_add: 20.0          # Differentiable 256-point YCB surface ADD loss
+  num_obj_points: 256
   use_symmetric_adds: false       # Matches standard Table 2 ADD (set true for ADD-S ablation)
   w_reproj_2d: 5.0                # 2D image-plane consistency via camera intrinsics K
-  w_penetration: 40.0             # Exact-normal max-PD penalty in meters (target PD < 2.0 mm)
-  penetration_margin_m: 0.0       # Penalize any positive penetration inside YCB surface
+  w_penetration: 25.0             # Exact-normal max-PD penalty in meters (target PD < 2.0 mm)
+  penetration_margin_m: 0.002     # Suppress 2 mm point-sampling discretization noise on GT edges
   penetration_max_weight: 1.0     # Directly optimizes Table 2 `mode="max"` Penetration Depth
-  penetration_hand_grad_scale: 0.25  # Push object out first; preserve hand MPVPE accuracy
+  penetration_hand_grad_scale: 0.0  # Keep hand MPVPE untouched; resolve penetration via object pose
 
 training:
-  epochs: 25
+  epochs: 15
   lr: 3.0e-4
-  obj_rgb_lr_mult: 0.35           # Gentler transfer-learning LR (~1e-4) for pretrained ResNet-18
+  obj_rgb_lr_mult: 0.5            # Transfer-learning LR (~1.5e-4) for pretrained ResNet-18 tail
   min_lr: 1.0e-6
   weight_decay: 2.0e-3            # AdamW regularization for MLP heads + ResNet-18 tail
   warmup_epochs: 2
-  grad_clip_norm: 1.0
+  grad_clip_norm: 5.0
   cached_feat_noise_std: 0.03     # Mild scale-invariant feature jitter when using cached ViT-H
   eval_pd_every: 0                # Skip slow CPU trimesh PD during training; compute once in eval.py
   checkpoint_prefix: "hoi_best"   # Saves `hoi_best_last.pth` & `hoi_best.pth` to OUTPUT_DIR
