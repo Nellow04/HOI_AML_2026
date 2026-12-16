@@ -65,6 +65,51 @@ def compute_rotation_loss(
     raise ValueError(f"Unsupported rot_loss_type: '{mode}'")
 
 
+def load_ycb_surface_bank(
+    models_dir: Path | str | None = None,
+    num_points: int = 256,
+    use_mock: bool = False,
+    seed: int = 42,
+) -> Tuple[torch.Tensor, torch.Tensor]:
+    """Load canonical `(21, num_points, 3)` YCB surface points (meters) and outward unit normals."""
+    n_pts = int(num_points)
+    pts_bank = np.zeros((NUM_YCB_CLASSES, n_pts, 3), dtype=np.float32)
+    nrm_bank = np.zeros((NUM_YCB_CLASSES, n_pts, 3), dtype=np.float32)
+
+    def _fill_sphere(cls_idx: int, radius: float, rng_seed: int) -> None:
+        rng = np.random.default_rng(rng_seed)
+        dirs = rng.normal(size=(n_pts, 3)).astype(np.float32)
+        dirs /= np.clip(np.linalg.norm(dirs, axis=-1, keepdims=True), 1e-6, None)
+        pts_bank[cls_idx] = dirs * radius
+        nrm_bank[cls_idx] = dirs
+
+    if use_mock or models_dir is None or not Path(models_dir).exists():
+        for idx in range(NUM_YCB_CLASSES):
+            _fill_sphere(idx, radius=0.04 + 0.05 * ((idx % 6) / 5.0), rng_seed=seed + idx)
+        return torch.from_numpy(pts_bank), torch.from_numpy(nrm_bank)
+
+    import trimesh
+    from data.active_object import YCBModelCache
+
+    cache = YCBModelCache(models_dir=models_dir, num_surface_points=n_pts, seed=seed)
+    for ycb_id in sorted(YCB_CLASSES.keys()):
+        try:
+            mesh = cache.get_mesh(ycb_id)
+            pts, face_idx = trimesh.sample.sample_surface(mesh, n_pts, seed=seed + ycb_id)
+            pts = np.asarray(pts, dtype=np.float32)
+            nrms = np.asarray(mesh.face_normals[face_idx], dtype=np.float32)
+            nrms /= np.clip(np.linalg.norm(nrms, axis=-1, keepdims=True), 1e-6, None)
+            # Ensure normals consistently point outward from the mesh centroid
+            centroid = np.asarray(mesh.centroid, dtype=np.float32).reshape(1, 3)
+            if float(((pts - centroid) * nrms).sum(axis=-1).mean()) < 0.0:
+                nrms = -nrms
+            pts_bank[ycb_id - 1] = pts
+            nrm_bank[ycb_id - 1] = nrms
+        except FileNotFoundError:
+            _fill_sphere(ycb_id - 1, radius=0.05, rng_seed=seed + ycb_id)
+    return torch.from_numpy(pts_bank), torch.from_numpy(nrm_bank)
+
+
 def load_ycb_point_bank(
     models_dir: Path | str | None = None,
     num_points: int = 256,
@@ -72,36 +117,8 @@ def load_ycb_point_bank(
     seed: int = 42,
 ) -> torch.Tensor:
     """Load canonical `(NUM_YCB_CLASSES=21, num_points, 3)` float32 object surface points (meters)."""
-    bank = np.zeros((NUM_YCB_CLASSES, int(num_points), 3), dtype=np.float32)
-
-    if use_mock or models_dir is None or not Path(models_dir).exists():
-        rng = np.random.default_rng(seed)
-        for idx in range(NUM_YCB_CLASSES):
-            # Deterministic synthetic unit-sphere points scaled to realistic 4–9 cm YCB radii
-            pts = rng.normal(size=(int(num_points), 3)).astype(np.float32)
-            pts /= np.clip(np.linalg.norm(pts, axis=-1, keepdims=True), 1e-6, None)
-            radius = 0.04 + 0.05 * ((idx % 6) / 5.0)
-            bank[idx] = pts * radius
-        return torch.from_numpy(bank)
-
-    from data.active_object import YCBModelCache
-
-    cache = YCBModelCache(models_dir=models_dir, num_surface_points=int(num_points), seed=seed)
-    for ycb_id in sorted(YCB_CLASSES.keys()):
-        try:
-            pts = cache.get_surface_points(ycb_id)
-            if pts.shape[0] >= num_points:
-                bank[ycb_id - 1] = pts[:num_points]
-            else:
-                reps = int(np.ceil(num_points / max(pts.shape[0], 1)))
-                bank[ycb_id - 1] = np.tile(pts, (reps, 1))[:num_points]
-        except FileNotFoundError:
-            # Some DexYCB releases omit unused class IDs; fill with small canonical sphere fallback
-            rng = np.random.default_rng(seed + ycb_id)
-            pts = rng.normal(size=(int(num_points), 3)).astype(np.float32)
-            pts /= np.clip(np.linalg.norm(pts, axis=-1, keepdims=True), 1e-6, None)
-            bank[ycb_id - 1] = pts * 0.05
-    return torch.from_numpy(bank)
+    pts_bank, _ = load_ycb_surface_bank(models_dir=models_dir, num_points=num_points, use_mock=use_mock, seed=seed)
+    return pts_bank
 
 
 class HOIMultiTaskLoss(nn.Module):
@@ -127,11 +144,14 @@ class HOIMultiTaskLoss(nn.Module):
         rot_loss_type: str = "mse",
         use_symmetric_adds: bool = False,
         penetration_margin_m: float = 0.002,
+        penetration_max_weight: float = 1.0,
+        penetration_hand_grad_scale: float = 0.25,
         img_w: int = 640,
         img_h: int = 480,
         # Optional external geometry helpers
         mano_layer: Optional[nn.Module] = None,
         obj_points_bank: Optional[torch.Tensor] = None,
+        obj_normals_bank: Optional[torch.Tensor] = None,
     ) -> None:
         super().__init__()
         self.weights = {
@@ -151,14 +171,26 @@ class HOIMultiTaskLoss(nn.Module):
         self.rot_loss_type = rot_loss_type
         self.use_symmetric_adds = bool(use_symmetric_adds)
         self.penetration_margin_m = float(penetration_margin_m)
+        self.penetration_max_weight = float(penetration_max_weight)
+        self.penetration_hand_grad_scale = float(penetration_hand_grad_scale)
         self.img_w = float(img_w)
         self.img_h = float(img_h)
         self.mano_layer = mano_layer
 
         if obj_points_bank is not None:
-            self.register_buffer("obj_points_bank", obj_points_bank.float())
+            pts_f = obj_points_bank.float()
+            self.register_buffer("obj_points_bank", pts_f)
+            self.register_buffer("obj_bbox_min", pts_f.amin(dim=1))
+            self.register_buffer("obj_bbox_max", pts_f.amax(dim=1))
         else:
             self.obj_points_bank = None
+            self.obj_bbox_min = None
+            self.obj_bbox_max = None
+
+        if obj_normals_bank is not None:
+            self.register_buffer("obj_normals_bank", F.normalize(obj_normals_bank.float(), dim=-1, eps=1e-6))
+        else:
+            self.obj_normals_bank = None
 
         sym_mask = torch.zeros(NUM_YCB_CLASSES, dtype=torch.bool)
         for ycb_id in YCB_SYMMETRIC_IDS:
@@ -234,29 +266,58 @@ class HOIMultiTaskLoss(nn.Module):
         self,
         pred_hand_verts: torch.Tensor,
         pred_obj_pts: torch.Tensor,
+        pred_obj_R: Optional[torch.Tensor] = None,
+        pred_obj_t: Optional[torch.Tensor] = None,
+        obj_cls: Optional[torch.Tensor] = None,
     ) -> torch.Tensor:
-        """Lightweight GPU penetration penalty discouraging hand vertices inside object surface."""
-        # Subsample every 4th MANO vertex (195 pts) for fast vectorized distance query
-        hv = pred_hand_verts[:, ::4, :].float()  # (B, V', 3)
-        op = pred_obj_pts.float()  # (B, M, 3)
+        """GPU penetration penalty targeting Table 2 max-PD using true YCB outward normals."""
+        hv_raw = pred_hand_verts.float()
+        s = self.penetration_hand_grad_scale
+        hv_scaled = hv_raw if s >= 1.0 else ((1.0 - s) * hv_raw.detach() + s * hv_raw)
 
-        # Nearest object surface point for each hand vertex
-        dists = torch.cdist(hv, op, p=2)  # (B, V', M)
-        nn_idx = dists.argmin(dim=-1)  # (B, V')
+        # Preferred exact-normal path in canonical object coordinates (matches trimesh PD geometry)
+        if (
+            self.obj_points_bank is not None
+            and self.obj_normals_bank is not None
+            and self.obj_bbox_min is not None
+            and self.obj_bbox_max is not None
+            and pred_obj_R is not None
+            and pred_obj_t is not None
+            and obj_cls is not None
+        ):
+            hv_sub = hv_scaled[:, ::2, :]  # (B, 389, 3) dense coverage of fingertips & palm
+            hv_obj = torch.bmm(hv_sub - pred_obj_t.float().unsqueeze(1), pred_obj_R.float())
+
+            canon_pts = self.obj_points_bank[obj_cls]  # (B, M, 3)
+            canon_nrm = self.obj_normals_bank[obj_cls]  # (B, M, 3)
+            dists = torch.cdist(hv_obj, canon_pts, p=2)
+            nn_idx = dists.argmin(dim=-1)
+            batch_idx = torch.arange(hv_obj.shape[0], device=hv_obj.device).unsqueeze(1)
+            nearest_p = canon_pts[batch_idx, nn_idx]
+            nearest_n = canon_nrm[batch_idx, nn_idx]
+
+            # Positive signed depth inside watertight object surface
+            signed_in = -((hv_obj - nearest_p) * nearest_n).sum(dim=-1)
+            bmin = self.obj_bbox_min[obj_cls].unsqueeze(1) - 0.002
+            bmax = self.obj_bbox_max[obj_cls].unsqueeze(1) + 0.002
+            in_bbox = ((hv_obj >= bmin) & (hv_obj <= bmax)).all(dim=-1)
+
+            pen = F.relu(signed_in - self.penetration_margin_m) * in_bbox.float()
+            return self.penetration_max_weight * pen.amax(dim=1).mean() + pen.mean()
+
+        # Fallback path when called directly with only `(pred_hand_verts, pred_obj_pts)`
+        hv = hv_scaled[:, ::4, :]
+        op = pred_obj_pts.float()
+        dists = torch.cdist(hv, op, p=2)
+        nn_idx = dists.argmin(dim=-1)
         batch_idx = torch.arange(hv.shape[0], device=hv.device).unsqueeze(1)
-        nearest_pts = op[batch_idx, nn_idx]  # (B, V', 3)
-
-        # Approximate outward surface normal from object centroid -> surface point
+        nearest_pts = op[batch_idx, nn_idx]
         obj_center = op.mean(dim=1, keepdim=True)
         out_normal = F.normalize(nearest_pts - obj_center, dim=-1, eps=1e-6)
-
-        # Positive when hand vertex lies deeper inside the object than `nearest_pts`
         signed_in = -((hv - nearest_pts) * out_normal).sum(dim=-1)
-        # Object-size-invariant interior guard: vertex is closer to centroid than its nearest surface point
         inside_hull = (hv - obj_center).norm(dim=-1) < (nearest_pts - obj_center).norm(dim=-1)
         pen = F.relu(signed_in - self.penetration_margin_m) * inside_hull.float()
-        # Mean L1 penetration depth in meters (same unit scale as ADD / SmoothL1 coordinate terms)
-        return pen.mean()
+        return self.penetration_max_weight * pen.amax(dim=1).mean() + pen.mean()
 
     def forward(
         self,
@@ -366,7 +427,13 @@ class HOIMultiTaskLoss(nn.Module):
 
             # 8. Optional penetration regularization
             if self.weights["penetration"] > 0.0 and "hand_verts_3d" in preds and pred_obj_pts is not None:
-                terms["penetration"] = self._compute_penetration_loss(preds["hand_verts_3d"], pred_obj_pts)
+                terms["penetration"] = self._compute_penetration_loss(
+                    preds["hand_verts_3d"],
+                    pred_obj_pts,
+                    pred_obj_R=preds["obj_rotmat"],
+                    pred_obj_t=preds["obj_trans"],
+                    obj_cls=obj_cls,
+                )
             else:
                 terms["penetration"] = zero
 
@@ -395,9 +462,9 @@ def build_hoi_loss(
 
     w_add = float(lcfg.get("w_obj_points_add", 0.0))
     w_pen = float(lcfg.get("w_penetration", 0.0))
-    pts_bank = None
+    pts_bank, nrm_bank = None, None
     if w_add > 0.0 or w_pen > 0.0:
-        pts_bank = load_ycb_point_bank(
+        pts_bank, nrm_bank = load_ycb_surface_bank(
             models_dir=paths.get("models_dir"),
             num_points=int(lcfg.get("num_obj_points", 256)),
             use_mock=use_mock_ycb_points,
@@ -420,8 +487,11 @@ def build_hoi_loss(
         rot_loss_type=str(lcfg.get("rot_loss_type", "mse")),
         use_symmetric_adds=bool(lcfg.get("use_symmetric_adds", False)),
         penetration_margin_m=float(lcfg.get("penetration_margin_m", 0.002)),
+        penetration_max_weight=float(lcfg.get("penetration_max_weight", 1.0)),
+        penetration_hand_grad_scale=float(lcfg.get("penetration_hand_grad_scale", 0.25)),
         img_w=int(ds_cfg.get("image_width", 640)),
         img_h=int(ds_cfg.get("image_height", 480)),
         mano_layer=mano_layer,
         obj_points_bank=pts_bank,
+        obj_normals_bank=nrm_bank,
     ).to(device)

@@ -40,6 +40,7 @@ from models.losses import (
     build_hoi_loss,
     compute_rotation_loss,
     load_ycb_point_bank,
+    load_ycb_surface_bank,
 )
 from utils.config import load_config
 from utils.geometry import quat_to_rotmat_torch, rot6d_to_rotmat_torch
@@ -191,7 +192,12 @@ class TestFrozenBackboneAndGradients(unittest.TestCase):
             total_loss.backward()
 
             for name, param in model.named_parameters():
-                if name.startswith("encoder.backbone.") or name.startswith("mano_layer."):
+                is_frozen = (
+                    name.startswith("encoder.backbone.")
+                    or name.startswith("mano_layer.")
+                    or (model.obj_rgb_encoder is not None and model.obj_rgb_encoder.freeze_early and name.startswith("obj_rgb_encoder.stem."))
+                )
+                if is_frozen:
                     self.assertFalse(param.requires_grad, f"Expected frozen parameter: {name}")
                     self.assertIsNone(param.grad, f"Frozen parameter got gradient: {name}")
                 else:
@@ -220,13 +226,15 @@ class TestHOIMultiTaskLoss(unittest.TestCase):
             self.assertLess(l_flip.item(), 1e-6)
 
     def test_add_point_cloud_reproj_and_penetration_terms(self) -> None:
-        bank = load_ycb_point_bank(use_mock=True, num_points=128)
+        bank, nrms = load_ycb_surface_bank(use_mock=True, num_points=128)
         crit = HOIMultiTaskLoss(
             w_obj_points_add=5.0,
             w_reproj_2d=2.0,
             w_penetration=1.0,
+            penetration_margin_m=0.0,
             use_symmetric_adds=True,
             obj_points_bank=bank,
+            obj_normals_bank=nrms,
         )
 
         # 1. Exact 20 mm translation shift -> ADD = 0.020 m
@@ -242,12 +250,23 @@ class TestHOIMultiTaskLoss(unittest.TestCase):
         j2_exact = torch.tensor([[[320.0, 240.0], [380.0, 210.0]]])
         self.assertAlmostEqual(crit._compute_reproj_2d_loss(j3, j2_exact, K).item(), 0.0, places=6)
 
-        # 3. Size-invariant penetration check (outside == 0, inside > 0)
+        # 3. Size-invariant penetration check (fallback + exact-normal canonical max-PD path)
         large_obj_pts = bank[0:1] * 2.5 + torch.tensor([[[0.0, 0.0, 0.70]]])
         hv_outside = torch.zeros(1, 778, 3) + torch.tensor([[[0.25, 0.0, 0.70]]])
         hv_inside = torch.zeros(1, 778, 3) + torch.tensor([[[0.0, 0.0, 0.70]]])
         self.assertEqual(crit._compute_penetration_loss(hv_outside, large_obj_pts).item(), 0.0)
         self.assertGreater(crit._compute_penetration_loss(hv_inside, large_obj_pts).item(), 0.0)
+
+        obj_t_req = torch.tensor([[0.0, 0.0, 0.70]], requires_grad=True)
+        R_id = torch.eye(3).unsqueeze(0)
+        cls0 = torch.tensor([0], dtype=torch.long)
+        pen_out = crit._compute_penetration_loss(hv_outside, bank[0:1] + obj_t_req.unsqueeze(1), R_id, obj_t_req, cls0)
+        pen_in = crit._compute_penetration_loss(hv_inside, bank[0:1] + obj_t_req.unsqueeze(1), R_id, obj_t_req, cls0)
+        self.assertEqual(pen_out.item(), 0.0)
+        self.assertGreater(pen_in.item(), 0.03)
+        pen_in.backward()
+        self.assertIsNotNone(obj_t_req.grad)
+        self.assertTrue(torch.isfinite(obj_t_req.grad).all())
 
 
 class TestTrainingAndCheckpointResume(unittest.TestCase):

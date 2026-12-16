@@ -34,13 +34,14 @@ class CachedFeatureDataset(Dataset):
     without modifying `data/dexycb_dataset.py`.
     """
 
-    def __init__(self, base_dataset: Dataset, npz_path: Path | str) -> None:
+    def __init__(self, base_dataset: Dataset, npz_path: Path | str, need_image: bool = False) -> None:
         self.base_dataset = base_dataset
+        self.need_image = bool(need_image)
         with np.load(str(npz_path)) as data:
             self.features = np.array(data["features"])  # (N, 1280) float16
             row_ids = np.array(data["row_ids"], dtype=np.int64)
         self.row_to_idx = {int(rid): i for i, rid in enumerate(row_ids)}
-        self._fast_dexycb = all(
+        self._fast_dexycb = (not self.need_image) and all(
             hasattr(base_dataset, attr)
             for attr in ("records", "_get_intrinsics", "_get_betas", "dexycb_dir", "crops_dir", "img_w", "img_h", "canonical_right_hand")
         )
@@ -209,11 +210,25 @@ def build_optimizer_and_scheduler(
     min_lr = float(tcfg.get("min_lr", 1.0e-6))
     wd = float(tcfg.get("weight_decay", 1.0e-4))
     warmup = max(int(tcfg.get("warmup_epochs", 2)), 0)
+    rgb_lr_mult = float(tcfg.get("obj_rgb_lr_mult", 0.35))
 
-    params = [p for p in model.parameters() if p.requires_grad]
-    if not params:
+    head_params, rgb_params = [], []
+    for name, p in model.named_parameters():
+        if not p.requires_grad:
+            continue
+        if name.startswith("obj_rgb_encoder."):
+            rgb_params.append(p)
+        else:
+            head_params.append(p)
+    if not head_params and not rgb_params:
         raise RuntimeError("No trainable parameters found in HOINet.")
-    optimizer = torch.optim.AdamW(params, lr=lr, weight_decay=wd)
+
+    param_groups = []
+    if head_params:
+        param_groups.append({"params": head_params, "lr": lr})
+    if rgb_params:
+        param_groups.append({"params": rgb_params, "lr": lr * rgb_lr_mult})
+    optimizer = torch.optim.AdamW(param_groups, lr=lr, weight_decay=wd)
 
     min_ratio = min_lr / max(lr, 1e-12)
 
@@ -233,7 +248,9 @@ def _forward_batch(
     cached_feat_noise_std: float = 0.0,
 ) -> Dict[str, torch.Tensor]:
     cached = batch.get("cached_vit_feat")
-    image = None if cached is not None else batch["image"].to(device, non_blocking=True)
+    raw_img = batch.get("image")
+    has_img = raw_img is not None and raw_img.ndim == 4 and raw_img.numel() > 0
+    image = raw_img.to(device, non_blocking=True) if has_img else None
     cached_t = cached.to(device, non_blocking=True) if cached is not None else None
     if cached_t is not None and model.training and cached_feat_noise_std > 0.0:
         feat_scale = cached_t.detach().float().std().clamp(min=1e-6)
@@ -406,6 +423,8 @@ def validate_hoi(
         val = summary.get(m, float("nan"))
         if not math.isnan(val):
             results[m.lower()] = float(val)
+    if "mpvpe" in results and "add" in results:
+        results["hoi_score"] = 0.5 * results["mpvpe"] + 0.5 * results["add"]
     return results
 
 
@@ -533,6 +552,7 @@ def train_hoi_from_config(
     paths, ds_cfg, hw = cfg["resolved_paths"], cfg["dataset"], cfg["hardware"]
     index_path = _resolve_index_path(cfg, args.index_path, args.crops_dir)
     use_cached = bool(args.cached_features_dir)
+    need_rgb_with_cache = bool(cfg.get("model", {}).get("use_obj_rgb_branch", False))
     canonical_right = bool(ds_cfg.get("canonical_right_hand", True))
 
     common_ds_kwargs = dict(
@@ -545,19 +565,29 @@ def train_hoi_from_config(
         canonical_right_hand=canonical_right,
         crops_dir=args.crops_dir,
     )
-    train_ds: Dataset = DexYCBHOIDataset(split="train", aug_cfg=None if use_cached else ds_cfg.get("augmentation"), **common_ds_kwargs)
+    if use_cached and need_rgb_with_cache:
+        # Photometric / erasing augs stay active for ObjectRGBEncoder while bbox stays aligned with cached ViT-H
+        raw_aug = ds_cfg.get("augmentation") or {}
+        train_aug = {k: v for k, v in raw_aug.items() if k != "crop_bbox_jitter"}
+    elif use_cached:
+        train_aug = None
+    else:
+        train_aug = ds_cfg.get("augmentation")
+
+    train_ds: Dataset = DexYCBHOIDataset(split="train", aug_cfg=train_aug, **common_ds_kwargs)
     val_ds: Dataset = DexYCBHOIDataset(split="val", aug_cfg=None, **common_ds_kwargs)
 
     build_cfg = cfg
     if use_cached:
         cdir = Path(args.cached_features_dir)
-        train_ds = CachedFeatureDataset(train_ds, cdir / "vit_pooled_train.npz")
-        val_ds = CachedFeatureDataset(val_ds, cdir / "vit_pooled_val.npz")
+        train_ds = CachedFeatureDataset(train_ds, cdir / "vit_pooled_train.npz", need_image=need_rgb_with_cache)
+        val_ds = CachedFeatureDataset(val_ds, cdir / "vit_pooled_val.npz", need_image=need_rgb_with_cache)
         # Build HOINet without loading ViT-H weights during cached-feature training,
         # while keeping original `cfg["model"]["backbone_type"]` ("hamer") in saved checkpoints.
         build_cfg = dict(cfg)
         build_cfg["model"] = dict(cfg.get("model", {}), backbone_type="cached_only")
-        print(f"[hoi_trainer] Using pre-cached frozen ViT-H features from {cdir}")
+        mode_note = " + RGB crops for ObjectRGBEncoder" if need_rgb_with_cache else ""
+        print(f"[hoi_trainer] Using pre-cached frozen ViT-H features from {cdir}{mode_note}")
 
     nw = int(hw.get("num_workers", 2))
     pin = bool(hw.get("pin_memory", True)) and device.type == "cuda"

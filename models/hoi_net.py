@@ -17,6 +17,7 @@ Locked Track 3 / Track 4 interface contract:
 from __future__ import annotations
 
 import math
+import warnings
 from typing import Any, Dict, Optional, Tuple
 
 import torch
@@ -226,6 +227,67 @@ class HandJointsHead(nn.Module):
         return joints_rel, joints_canon
 
 
+class ObjectRGBEncoder(nn.Module):
+    """Lightweight spatial RGB encoder (`ResNet-18`) capturing object orientation cues.
+
+    Preserves a 4x4 spatial feature grid (rather than 1x1 global average pooling) so
+    the object head can read 2D spatial edges, corners, and in-plane orientation that
+    a frozen hand-only ViT-H backbone ignores.
+    """
+
+    def __init__(
+        self,
+        out_dim: int = 256,
+        dropout: float = 0.2,
+        pretrained: bool = True,
+        freeze_early: bool = True,
+    ) -> None:
+        super().__init__()
+        from torchvision.models import ResNet18_Weights, resnet18
+
+        weights = ResNet18_Weights.DEFAULT if pretrained else None
+        try:
+            net = resnet18(weights=weights)
+        except Exception as exc:  # Offline / air-gapped fallback when loading checkpoints
+            warnings.warn(f"Could not load pretrained ResNet-18 weights ({exc}); using random init.")
+            net = resnet18(weights=None)
+
+        self.freeze_early = bool(freeze_early)
+        self.stem = nn.Sequential(net.conv1, net.bn1, net.relu, net.maxpool, net.layer1, net.layer2)
+        self.high_layers = nn.Sequential(net.layer3, net.layer4)
+        self.spatial_neck = nn.Sequential(
+            nn.Conv2d(512, 64, kernel_size=1, bias=False),
+            nn.BatchNorm2d(64),
+            nn.GELU(),
+            nn.AdaptiveAvgPool2d((4, 4)),
+            nn.Flatten(1),
+            nn.LayerNorm(64 * 16),
+            nn.Linear(64 * 16, int(out_dim)),
+            nn.GELU(),
+            nn.Dropout(dropout),
+        )
+        self.out_dim = int(out_dim)
+
+        if self.freeze_early:
+            for p in self.stem.parameters():
+                p.requires_grad = False
+            self.stem.eval()
+
+    def train(self, mode: bool = True) -> "ObjectRGBEncoder":
+        super().train(mode)
+        if self.freeze_early:
+            self.stem.eval()
+        return self
+
+    def forward(self, image: torch.Tensor) -> torch.Tensor:
+        if self.freeze_early:
+            with torch.no_grad():
+                x = self.stem(image)
+        else:
+            x = self.stem(image)
+        return self.spatial_neck(self.high_layers(x))
+
+
 class ObjectPoseHead(nn.Module):
     """Object Head (MLP): YCB category embedding + 3D translation & unit-quaternion / 6D rotation."""
 
@@ -316,6 +378,11 @@ class HOINet(nn.Module):
         use_cliff_trans: bool = False,
         obj_trans_mode: str = "direct",
         obj_rot_mode: str = "quat",
+        obj_use_hand_pose: bool = False,
+        use_obj_rgb_branch: bool = False,
+        obj_rgb_dim: int = 256,
+        obj_rgb_pretrained: bool = True,
+        obj_rgb_freeze_early: bool = True,
         canonical_right_hand_unflip: bool = False,
         default_depth_m: float = 0.65,
         mano_layer: Optional[DifferentiableDexYCBMano] = None,
@@ -330,6 +397,9 @@ class HOINet(nn.Module):
         self.use_crop_meta = bool(use_crop_meta)
         self.use_hand_side_emb = bool(use_hand_side_emb)
         self.obj_trans_mode = obj_trans_mode
+        self.obj_use_hand_pose = bool(obj_use_hand_pose)
+        self.use_obj_rgb_branch = bool(use_obj_rgb_branch)
+        self.obj_rgb_dim = int(obj_rgb_dim) if self.use_obj_rgb_branch else 0
         self.canonical_right_hand_unflip = bool(canonical_right_hand_unflip)
         self.mano_layer = mano_layer
         self.joints_source = joints_source
@@ -342,11 +412,22 @@ class HOINet(nn.Module):
             use_crop_meta=use_crop_meta,
             dropout=dropout,
         )
+        self.obj_rgb_encoder = (
+            ObjectRGBEncoder(
+                out_dim=self.obj_rgb_dim,
+                dropout=dropout,
+                pretrained=obj_rgb_pretrained,
+                freeze_early=obj_rgb_freeze_early,
+            )
+            if self.use_obj_rgb_branch
+            else None
+        )
         side_dim = int(hand_side_emb_dim) if self.use_hand_side_emb else 0
         self.hand_side_emb = nn.Embedding(2, side_dim) if self.use_hand_side_emb else None
 
         crop_in = CROP_META_DIM if self.use_crop_meta else 0
         hand_ctx = (3 + 21 * 3) if obj_trans_mode == "hand_residual" else 0
+        hand_pose_ctx = 48 if self.obj_use_hand_pose else 0
 
         self.hand_pose_head = HandPoseHead(
             in_dim=LATENT_DIM + side_dim + crop_in,
@@ -361,7 +442,7 @@ class HOINet(nn.Module):
             dropout=dropout,
         )
         self.object_pose_head = ObjectPoseHead(
-            in_dim=LATENT_DIM + side_dim + crop_in + hand_ctx,
+            in_dim=LATENT_DIM + side_dim + crop_in + hand_ctx + hand_pose_ctx + self.obj_rgb_dim,
             num_obj_classes=num_obj_classes,
             obj_emb_dim=obj_emb_dim,
             hidden_dim=head_hidden_dim,
@@ -378,6 +459,8 @@ class HOINet(nn.Module):
     def train(self, mode: bool = True) -> "HOINet":
         super().train(mode)
         self.encoder.train(mode)
+        if self.obj_rgb_encoder is not None:
+            self.obj_rgb_encoder.train(mode)
         if self.mano_layer is not None:
             self.mano_layer.eval()
         return self
@@ -426,6 +509,14 @@ class HOINet(nn.Module):
             obj_parts.append(crop_feat)
         if self.obj_trans_mode == "hand_residual":
             obj_parts.extend([canon_trans.detach(), joints_canon.reshape(bsz, 63).detach()])
+        if self.obj_use_hand_pose:
+            obj_parts.append(mano_pose.detach())
+        if self.obj_rgb_encoder is not None:
+            if image is not None and image.ndim == 4 and image.numel() > 0:
+                obj_rgb_feat = self.obj_rgb_encoder(image.to(device=dev, dtype=dtype))
+            else:
+                obj_rgb_feat = shared_feat.new_zeros((bsz, self.obj_rgb_dim))
+            obj_parts.append(obj_rgb_feat)
         obj_trans, obj_quat, obj_rotmat = self.object_pose_head(torch.cat(obj_parts, dim=-1), obj_class_idx, mano_trans, sign_x)
 
         outputs: Dict[str, torch.Tensor] = {
@@ -498,6 +589,11 @@ def build_hoi_model(
         use_cliff_trans=bool(mcfg.get("use_cliff_trans", False)),
         obj_trans_mode=str(mcfg.get("obj_trans_mode", "direct")),
         obj_rot_mode=str(mcfg.get("obj_rot_mode", "quat")),
+        obj_use_hand_pose=bool(mcfg.get("obj_use_hand_pose", False)),
+        use_obj_rgb_branch=bool(mcfg.get("use_obj_rgb_branch", False)),
+        obj_rgb_dim=int(mcfg.get("obj_rgb_dim", 256)),
+        obj_rgb_pretrained=bool(mcfg.get("obj_rgb_pretrained", True)) and not use_mock_backbone,
+        obj_rgb_freeze_early=bool(mcfg.get("obj_rgb_freeze_early", True)),
         canonical_right_hand_unflip=unflip,
         default_depth_m=float(mcfg.get("default_depth_m", 0.65)),
         mano_layer=mano_layer,
