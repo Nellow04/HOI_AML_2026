@@ -22,8 +22,8 @@ from tqdm import tqdm
 
 from utils.metrics import HOIMetricAccumulator
 
-# Frozen submodules omitted from `.pth` checkpoints (saves ~2.4 GB per checkpoint on Drive)
-_FROZEN_CKPT_PREFIXES = ("encoder.backbone.", "mano_layer.")
+# Frozen submodules omitted from `.pth` checkpoints (saves ~2.5 GB per checkpoint on Drive)
+_FROZEN_CKPT_PREFIXES = ("encoder.backbone.", "mano_layer.", "obj_rgb_encoder.backbone.")
 _HAND_STAGE1_PREFIXES = ("encoder.", "hand_pose_head.", "hand_joints_head.", "hand_side_emb.")
 
 

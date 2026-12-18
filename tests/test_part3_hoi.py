@@ -195,6 +195,7 @@ class TestFrozenBackboneAndGradients(unittest.TestCase):
                 is_frozen = (
                     name.startswith("encoder.backbone.")
                     or name.startswith("mano_layer.")
+                    or name.startswith("obj_rgb_encoder.backbone.")
                     or (model.obj_rgb_encoder is not None and model.obj_rgb_encoder.freeze_early and name.startswith("obj_rgb_encoder.stem."))
                 )
                 if is_frozen:

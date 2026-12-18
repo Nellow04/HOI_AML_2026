@@ -228,7 +228,7 @@ class HandJointsHead(nn.Module):
 
 
 class ObjectRGBEncoder(nn.Module):
-    """Lightweight spatial RGB encoder (`ResNet-18`) capturing object orientation cues.
+    """Spatial RGB encoder capturing 3D object orientation cues (`dinov2_vits14` or `resnet18`).
 
     Preserves a 4x4 spatial feature grid (rather than 1x1 global average pooling) so
     the object head can read 2D spatial edges, corners, and in-plane orientation that
@@ -241,45 +241,109 @@ class ObjectRGBEncoder(nn.Module):
         dropout: float = 0.2,
         pretrained: bool = True,
         freeze_early: bool = True,
+        backbone_name: str = "resnet18",
     ) -> None:
         super().__init__()
-        from torchvision.models import ResNet18_Weights, resnet18
-
-        weights = ResNet18_Weights.DEFAULT if pretrained else None
-        try:
-            net = resnet18(weights=weights)
-        except Exception as exc:  # Offline / air-gapped fallback when loading checkpoints
-            warnings.warn(f"Could not load pretrained ResNet-18 weights ({exc}); using random init.")
-            net = resnet18(weights=None)
-
+        self.backbone_name = str(backbone_name).lower()
         self.freeze_early = bool(freeze_early)
-        self.stem = nn.Sequential(net.conv1, net.bn1, net.relu, net.maxpool, net.layer1, net.layer2)
-        self.high_layers = nn.Sequential(net.layer3, net.layer4)
-        self.spatial_neck = nn.Sequential(
-            nn.Conv2d(512, 64, kernel_size=1, bias=False),
-            nn.BatchNorm2d(64),
-            nn.GELU(),
-            nn.AdaptiveAvgPool2d((4, 4)),
-            nn.Flatten(1),
-            nn.LayerNorm(64 * 16),
-            nn.Linear(64 * 16, int(out_dim)),
-            nn.GELU(),
-            nn.Dropout(dropout),
-        )
         self.out_dim = int(out_dim)
 
-        if self.freeze_early:
-            for p in self.stem.parameters():
+        if self.backbone_name == "dinov2_vits14":
+            import timm
+
+            try:
+                vit = timm.create_model(
+                    "vit_small_patch14_dinov2.lvd142m",
+                    pretrained=bool(pretrained),
+                    dynamic_img_size=True,
+                )
+            except Exception as exc:  # Offline / air-gapped fallback
+                warnings.warn(f"Could not load pretrained DINOv2-Small weights ({exc}); using random init.")
+                vit = timm.create_model(
+                    "vit_small_patch14_dinov2.lvd142m",
+                    pretrained=False,
+                    dynamic_img_size=True,
+                )
+            for p in vit.parameters():
                 p.requires_grad = False
-            self.stem.eval()
+            vit.eval()
+            self.backbone: Optional[nn.Module] = vit
+            self.num_prefix_tokens = int(getattr(vit, "num_prefix_tokens", 1))
+            embed_dim = int(getattr(vit, "embed_dim", 384))
+            self.spatial_conv = nn.Sequential(
+                nn.Conv2d(embed_dim, 64, kernel_size=1, bias=False),
+                nn.BatchNorm2d(64),
+                nn.GELU(),
+                nn.AdaptiveAvgPool2d((4, 4)),
+                nn.Flatten(1),
+            )
+            self.fuse = nn.Sequential(
+                nn.LayerNorm(embed_dim + 64 * 16),
+                nn.Linear(embed_dim + 64 * 16, self.out_dim),
+                nn.GELU(),
+                nn.Dropout(dropout),
+            )
+            self.stem = None
+            self.high_layers = None
+            self.spatial_neck = None
+        elif self.backbone_name == "resnet18":
+            from torchvision.models import ResNet18_Weights, resnet18
+
+            weights = ResNet18_Weights.DEFAULT if pretrained else None
+            try:
+                net = resnet18(weights=weights)
+            except Exception as exc:  # Offline / air-gapped fallback when loading checkpoints
+                warnings.warn(f"Could not load pretrained ResNet-18 weights ({exc}); using random init.")
+                net = resnet18(weights=None)
+
+            self.backbone = None
+            self.stem = nn.Sequential(net.conv1, net.bn1, net.relu, net.maxpool, net.layer1, net.layer2)
+            self.high_layers = nn.Sequential(net.layer3, net.layer4)
+            self.spatial_neck = nn.Sequential(
+                nn.Conv2d(512, 64, kernel_size=1, bias=False),
+                nn.BatchNorm2d(64),
+                nn.GELU(),
+                nn.AdaptiveAvgPool2d((4, 4)),
+                nn.Flatten(1),
+                nn.LayerNorm(64 * 16),
+                nn.Linear(64 * 16, self.out_dim),
+                nn.GELU(),
+                nn.Dropout(dropout),
+            )
+            self.spatial_conv = None
+            self.fuse = None
+            if self.freeze_early:
+                for p in self.stem.parameters():
+                    p.requires_grad = False
+                self.stem.eval()
+        else:
+            raise ValueError(f"Unsupported obj_rgb_backbone: '{backbone_name}' (use 'dinov2_vits14' or 'resnet18').")
 
     def train(self, mode: bool = True) -> "ObjectRGBEncoder":
         super().train(mode)
-        if self.freeze_early:
+        if self.backbone is not None:
+            self.backbone.eval()
+        if self.stem is not None and self.freeze_early:
             self.stem.eval()
         return self
 
     def forward(self, image: torch.Tensor) -> torch.Tensor:
+        if self.backbone_name == "dinov2_vits14":
+            assert self.backbone is not None and self.spatial_conv is not None and self.fuse is not None
+            x = image if image.shape[-2:] == (224, 224) else F.interpolate(
+                image, size=(224, 224), mode="bilinear", align_corners=False
+            )
+            with torch.no_grad():
+                tokens = self.backbone.forward_features(x)  # (B, 1 + 256, 384)
+            cls_tok = tokens[:, 0]
+            patches = tokens[:, self.num_prefix_tokens:]
+            bsz, n_tok, dim = patches.shape
+            grid = int(round(math.sqrt(n_tok)))
+            feat_map = patches.transpose(1, 2).reshape(bsz, dim, grid, grid)
+            spatial = self.spatial_conv(feat_map)
+            return self.fuse(torch.cat([cls_tok, spatial], dim=-1))
+
+        assert self.stem is not None and self.high_layers is not None and self.spatial_neck is not None
         if self.freeze_early:
             with torch.no_grad():
                 x = self.stem(image)
@@ -380,6 +444,7 @@ class HOINet(nn.Module):
         obj_rot_mode: str = "quat",
         obj_use_hand_pose: bool = False,
         use_obj_rgb_branch: bool = False,
+        obj_rgb_backbone: str = "resnet18",
         obj_rgb_dim: int = 256,
         obj_rgb_pretrained: bool = True,
         obj_rgb_freeze_early: bool = True,
@@ -419,6 +484,7 @@ class HOINet(nn.Module):
                 dropout=dropout,
                 pretrained=obj_rgb_pretrained,
                 freeze_early=obj_rgb_freeze_early,
+                backbone_name=obj_rgb_backbone,
             )
             if self.use_obj_rgb_branch
             else None
@@ -606,6 +672,7 @@ def build_hoi_model(
         obj_rot_mode=str(mcfg.get("obj_rot_mode", "quat")),
         obj_use_hand_pose=bool(mcfg.get("obj_use_hand_pose", False)),
         use_obj_rgb_branch=bool(mcfg.get("use_obj_rgb_branch", False)),
+        obj_rgb_backbone=str(mcfg.get("obj_rgb_backbone", "resnet18")),
         obj_rgb_dim=int(mcfg.get("obj_rgb_dim", 256)),
         obj_rgb_pretrained=bool(mcfg.get("obj_rgb_pretrained", True)) and not use_mock_backbone,
         obj_rgb_freeze_early=bool(mcfg.get("obj_rgb_freeze_early", True)),
