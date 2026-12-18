@@ -1,0 +1,72 @@
+# ==============================================================================
+# Part 3 — HOI Improved Ablation Config (Frozen DINOv2-Small Object Branch)
+# ==============================================================================
+# Saved separately from `configs/hoi_improved.yaml` (our best model: v2 ResNet-18,
+# Val MPVPE=42.02 mm, ADD=98.78 mm) to preserve reproducibility for the Wave 2
+# backbone ablation table (v3 DINOv2-Small: Val MPVPE=42.02 mm, ADD=100.56 mm).
+
+experiment:
+  name: "p3_hoi_improved_dinov2"
+  seed: 42
+
+dataset:
+  # Keep camera-space left/right geometry un-flipped so 3-arg `eval.py --task hoi`
+  # (`model(images, crop_meta, obj_class_idx)`) matches `train.py` identically.
+  canonical_right_hand: false
+
+model:
+  backbone_type: "hamer"
+  backbone_dim: 1280
+  proj_hidden_dim: 1024
+  head_hidden_dim: 512
+  obj_emb_dim: 64
+  use_hand_side_emb: false
+  dropout: 0.35                   # Stronger regularization against 80-scene train overfitting
+  use_crop_meta: true             # CLIFF-style crop center/scale/focal conditioning
+  use_cliff_trans: true           # Exact pinhole ray back-projection for global hand translation
+  obj_trans_mode: "hand_residual" # Predict object offset relative to hand anchor
+  obj_rot_mode: "rot6d"           # Zhou et al. continuous 6D rotation -> SO(3) -> unit quaternion
+  obj_use_hand_pose: true         # Pass detached 48D MANO grasp pose to ObjectPoseHead
+  use_obj_rgb_branch: true        # Frozen DINOv2-Small (CLS + 4x4 spatial grid) for 3D object orientation
+  obj_rgb_backbone: "dinov2_vits14"
+  obj_rgb_dim: 256
+  obj_rgb_pretrained: true
+  obj_rgb_freeze_early: true
+  default_depth_m: 0.65
+  joints_source: "rel_head"       # Matches `eval.py` (`hand_joints_3d_rel + wrist_mano`)
+
+loss:
+  coord_loss_type: "smooth_l1"    # Outlier-robust with strong millimeter-scale gradients
+  rot_loss_type: "rotmat"         # Direct smooth Frobenius MSE on 3x3 SO(3) matrix from rot6d
+  w_mano_pose: 1.0
+  w_mano_trans: 20.0
+  w_mesh_verts: 25.0
+  w_mano_joints: 25.0
+  w_joints_rel: 20.0
+  w_obj_trans: 20.0
+  w_obj_rot: 1.5
+  w_rel_trans: 20.0
+  w_obj_points_add: 40.0          # Strong direct YCB surface ADD supervision (focuses on large objects)
+  num_obj_points: 256
+  use_symmetric_adds: false       # Matches standard Table 2 ADD (set true for ADD-S ablation)
+  w_reproj_2d: 5.0                # 2D image-plane consistency via camera intrinsics K
+  w_penetration: 25.0             # Exact-normal max-PD penalty in meters (target PD < 2.0 mm)
+  penetration_margin_m: 0.002     # Suppress 2 mm point-sampling discretization noise on GT edges
+  penetration_max_weight: 1.0     # Directly optimizes Table 2 `mode="max"` Penetration Depth
+  penetration_hand_grad_scale: 0.0  # Keep hand MPVPE untouched; resolve penetration via object pose
+
+training:
+  epochs: 12
+  lr: 3.0e-4
+  obj_rgb_lr_mult: 1.0            # DINOv2 backbone is frozen; train fresh 4x4 spatial neck at full LR
+  min_lr: 1.0e-6
+  weight_decay: 1.0e-2            # Strong AdamW regularization against 80-scene overfitting
+  warmup_epochs: 2
+  grad_clip_norm: 5.0
+  cached_feat_noise_std: 0.05     # Scale-invariant feature jitter when using cached ViT-H
+  eval_pd_every: 0                # Skip slow CPU trimesh PD during training; compute once in eval.py
+  checkpoint_prefix: "hoi_dinov2" # Avoids overwriting `hoi_best.pth` (ResNet-18 v2)
+
+checkpointing:
+  save_every_epoch: true
+  keep_best_metric: "val/hoi_score"  # Balanced 0.5*(MPVPE + ADD) selection for joint hand+object best
