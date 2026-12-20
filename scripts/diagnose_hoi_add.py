@@ -65,15 +65,34 @@ def _compute_pd_max_and_mean(
     obj_R: np.ndarray,
     obj_t_m: np.ndarray,
 ) -> Tuple[float, float]:
-    """Single-query trimesh signed-distance returning `(pd_max_mm, pd_mean_mm)`."""
+    """Exact AABB-filtered `contains -> closest_point` returning `(pd_max_mm, pd_mean_mm)`."""
     import trimesh
 
     hv_m = np.asarray(hand_verts_m, dtype=np.float64)
     ot_m = np.asarray(obj_t_m, dtype=np.float64).reshape(1, 3)
     oR = np.asarray(obj_R, dtype=np.float64)
     hv_obj = (hv_m - ot_m) @ oR
-    signed_dists_m = trimesh.proximity.signed_distance(obj_mesh, hv_obj)
-    penetrating_mm = signed_dists_m[signed_dists_m > 0.0] * 1000.0
+
+    bounds = getattr(obj_mesh, "bounds", None)
+    if bounds is not None:
+        bmin = np.asarray(bounds[0], dtype=np.float64) - 1e-6
+        bmax = np.asarray(bounds[1], dtype=np.float64) + 1e-6
+        in_aabb = np.all((hv_obj >= bmin) & (hv_obj <= bmax), axis=-1)
+        if not np.any(in_aabb):
+            return 0.0, 0.0
+        hv_obj = hv_obj[in_aabb]
+
+    if hasattr(obj_mesh, "contains"):
+        inside = np.asarray(obj_mesh.contains(hv_obj), dtype=np.bool_)
+        if not np.any(inside):
+            return 0.0, 0.0
+        _, dists_m, _ = trimesh.proximity.closest_point(obj_mesh, hv_obj[inside])
+        penetrating_mm = np.asarray(dists_m, dtype=np.float64) * 1000.0
+        penetrating_mm = penetrating_mm[penetrating_mm > 0.0]
+    else:
+        signed_dists_m = trimesh.proximity.signed_distance(obj_mesh, hv_obj)
+        penetrating_mm = signed_dists_m[signed_dists_m > 0.0] * 1000.0
+
     if penetrating_mm.size == 0:
         return 0.0, 0.0
     return float(penetrating_mm.max()), float(penetrating_mm.mean())
@@ -285,8 +304,10 @@ def summarize_diagnostics(
 # Pretty Console Reporting
 # ==============================================================================
 
-def _fmt(v: float, prec: int = 2) -> str:
-    return "NA" if (v is None or math.isnan(float(v))) else f"{float(v):.{prec}f}"
+def _fmt(v: float, prec: int = 2, signed: bool = False) -> str:
+    if v is None or math.isnan(float(v)):
+        return "NA"
+    return f"{float(v):+.{prec}f}" if signed else f"{float(v):.{prec}f}"
 
 
 def print_diagnostic_report(report: Mapping[str, Any], ckpt_label: str) -> None:
@@ -306,7 +327,7 @@ def print_diagnostic_report(report: Mapping[str, Any], ckpt_label: str) -> None:
         if row["beats_baseline"] is not None:
             n_checked += 1
             n_pass += int(bool(row["beats_baseline"]))
-        print(f"{m:<8} {_fmt(row['value']):>10} {_fmt(row['baseline']):>10} {_fmt(row['delta']):>+10} {status:>10}")
+        print(f"{m:<8} {_fmt(row['value']):>10} {_fmt(row['baseline']):>10} {_fmt(row['delta'], signed=True):>10} {status:>10}")
     print("-" * 52)
     print(f"Scorecard: {n_pass}/{n_checked} metrics beat Baseline.")
 
@@ -622,8 +643,8 @@ def main() -> None:
 
     table2_summary = acc.summarize()
     report = summarize_diagnostics(table2_summary, records, object_diameters_mm=obj_diameters_mm)
-    print_diagnostic_report(report, ckpt_label=str(args.checkpoint))
 
+    # Save JSON and `.npz` BEFORE printing so computed results are never lost
     if args.save_json:
         out_json = Path(args.save_json)
         out_json.parent.mkdir(parents=True, exist_ok=True)
@@ -660,6 +681,8 @@ def main() -> None:
             pd=pd_arr,
         )
         print(f"Saved qualitative predictions bundle -> {out_npz}")
+
+    print_diagnostic_report(report, ckpt_label=str(args.checkpoint))
 
 
 if __name__ == "__main__":

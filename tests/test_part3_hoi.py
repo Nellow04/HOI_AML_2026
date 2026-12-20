@@ -494,7 +494,14 @@ class TestTrainingAndCheckpointResume(unittest.TestCase):
                 _load_hoi_model_lazy(cfg_base, str(bad_path), device=torch.device("cpu"))
 
     def test_diagnose_hoi_add_decomposition_math(self) -> None:
-        from scripts.diagnose_hoi_add import decompose_add_sample, geodesic_angle_deg, summarize_diagnostics
+        import contextlib
+        import io
+        from scripts.diagnose_hoi_add import (
+            decompose_add_sample,
+            geodesic_angle_deg,
+            print_diagnostic_report,
+            summarize_diagnostics,
+        )
 
         R_id = np.eye(3, dtype=np.float64)
         R_z90 = np.array([[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]], dtype=np.float64)
@@ -542,6 +549,23 @@ class TestTrainingAndCheckpointResume(unittest.TestCase):
         self.assertTrue(summary["baseline_check"]["PD"]["beats_baseline"])
         self.assertEqual(len(summary["per_object"]), 1)
         self.assertTrue(summary["per_object"][0]["symmetric"])
+
+        # Verify report printing works for both finite PD and NaN (--skip-pd) without formatting errors
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            print_diagnostic_report(summary, ckpt_label="mock.pth")
+        printed = buf.getvalue()
+        self.assertIn("FAIL <<<", printed)
+        self.assertIn("PASS", printed)
+
+        summary_nan = summarize_diagnostics(
+            {"MPVPE": 42.0, "RRV": 20.0, "PAV": 6.0, "AUCV": 0.45, "MPJPE": 40.0, "RRJ": 15.0, "PAJ": 7.0, "AUCJ": 0.44, "ADD": 98.7, "PD": float("nan")},
+            [{"row_id": 1, "obj_id": 13, "is_left_hand": 0, "serial": "836212060125", "mpvpe": 42.0, "mpjpe": 40.0, "pd": float("nan"), "pd_mean": float("nan"), **d_sym}],
+        )
+        buf2 = io.StringIO()
+        with contextlib.redirect_stdout(buf2):
+            print_diagnostic_report(summary_nan, ckpt_label="mock_skip_pd.pth")
+        self.assertIn("SKIPPED", buf2.getvalue())
 
 
 if __name__ == "__main__":
