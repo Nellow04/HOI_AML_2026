@@ -656,6 +656,33 @@ class TestTrainingAndCheckpointResume(unittest.TestCase):
         self.assertIn("obj_trans_raw", out_ev)
         self.assertEqual(out_ev["obj_trans"].shape, (4, 3))
 
+        # 7) Hybrid v5 check: exclude_ycb_ids skips hollow bowl (ID 13 -> cls 12), rotate_trans=False keeps obj_trans fixed, w_obj_rot_add flows grads
+        cls_bowl = torch.tensor([12], dtype=torch.long)  # YCB ID 13 = 024_bowl
+        t_bowl_unchanged = proj(obj_t_pen, R_id, hv_inside, cls_bowl)
+        self.assertTrue(torch.allclose(t_bowl_unchanged, obj_t_pen, atol=1e-6))
+
+        _, aug_rot_only, R_aug2 = apply_gpu_inplane_aug(
+            batch["image"], batch, device=torch.device("cpu"), rot_deg=30.0, p=1.0, rotate_trans=False
+        )
+        self.assertIsNotNone(R_aug2)
+        self.assertTrue(torch.allclose(aug_rot_only["obj_trans"], batch["obj_trans"], atol=1e-6))
+
+        cfg_v5 = load_config("configs/hoi_v5_hybrid.yaml", profile="cpu_debug")
+        cfg_v5["model"]["use_obj_rgb_branch"] = False
+        m_v5 = build_hoi_model(cfg_v5, device="cpu", use_mock_backbone=True, use_mock_mano=True)
+        m_v5.freeze_hand_modules()
+        crit_v5 = build_hoi_loss(cfg_v5, device="cpu", mano_layer=m_v5.mano_layer, use_mock_ycb_points=True)
+        out_v5 = m_v5(
+            batch["image"], batch["crop_meta"], batch["obj_class_idx"],
+            is_left_hand=batch["is_left_hand"], mano_betas=batch["mano_betas"], aug_rotmat=R_aug2,
+        )
+        loss_v5, ld_v5 = crit_v5(out_v5, aug_rot_only)
+        self.assertGreater(ld_v5["obj_rot_add"], 0.0)
+        loss_v5.backward()
+        self.assertTrue(torch.isfinite(loss_v5))
+        self.assertTrue(any(p.grad is not None for p in m_v5.object_pose_head.trans_mlp.parameters()))
+        self.assertTrue(any(p.grad is not None for p in m_v5.object_pose_head.rot_mlp.parameters()))
+
 
 if __name__ == "__main__":
     unittest.main()

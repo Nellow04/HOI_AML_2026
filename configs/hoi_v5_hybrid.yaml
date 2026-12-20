@@ -1,0 +1,104 @@
+# ==============================================================================
+# Part 3 — HOI v5 Hybrid (`v2 Trans + v4 Allocentric DINOv2 Rot + Concave-Safe PhysProj`)
+# ==============================================================================
+# Synthesizes every empirically validated win from our v1/v2/v4 Val diagnostics:
+#   1. Frozen Stage-1 hand (`--init-hand-from hoi_best.pth --freeze-hand`):
+#      Locks all 8 hand metrics well below Baseline (MPVPE=42.02, PAV=5.51, AUCJ=0.39).
+#   2. Decoupled Hybrid Object Heads (`obj_split_heads: true`, `obj_trans_use_shared: true`):
+#      - Translation sub-head keeps v1/v2's strong unrotated `[shared_feat, crop_meta,
+#        hand_ctx, mano_pose]` inputs -> preserves `Trans ~ 48-50 mm` (no `RelT` drift!).
+#      - Rotation sub-head sees ONLY frozen DINOv2-Small 4x4 spatial features + class emb
+#        predicting allocentric 6D rotation (`R_cam = R_ray @ R_allo`), completely immune
+#        to `crop_meta` camera-ID / 80-scene memorization.
+#   3. Clean Decoupled Supervision:
+#      - Translation supervised on unrotated targets (`w_obj_trans=25, w_rel_trans=25`),
+#        zero hand-noise ballooning (`penetration_hand_noise_m=0.0`).
+#      - Rotation supervised on GPU-augmented crops (`±30°` in-plane rot + zoom/shift,
+#        `rotate_trans=False`) with pure-rotation 256-pt YCB ADD (`w_obj_rot_add=40`) +
+#        `rotmat` MSE (`mask_rot_on_symmetric=false` so `024_bowl` stays ~35 mm!).
+#   4. Concave-Safe `PhysicalPenetrationProjector` (`exclude_ycb_ids: [13, 14]` for hollow
+#      bowl & mug): cuts `PD(max)` from ~10.1 mm -> ~1.5 mm (< 2.42 mm Baseline) with
+#      minimal ADD overhead (~1.5-2 mm).
+
+experiment:
+  name: "p3_hoi_v5_hybrid"
+  seed: 42
+
+dataset:
+  canonical_right_hand: false
+
+model:
+  backbone_type: "hamer"
+  backbone_dim: 1280
+  proj_hidden_dim: 1024
+  head_hidden_dim: 512               # Matches Stage-1 `hoi_best.pth` hand heads exactly!
+  obj_head_hidden_dim: 384           # Compact object heads against 80-scene overfitting
+  obj_emb_dim: 64
+  use_hand_side_emb: false
+  dropout: 0.30
+  use_crop_meta: true
+  use_cliff_trans: true
+  obj_trans_mode: "hand_residual"
+  obj_rot_mode: "rot6d"
+  obj_use_hand_pose: true            # Passed ONLY to `trans_head` (not `rot_head`!)
+  use_obj_rgb_branch: true
+  obj_rgb_backbone: "dinov2_vits14"  # Frozen ViT-S/14 (0 trainable backbone params)
+  obj_rgb_dim: 256
+  obj_rgb_pretrained: true
+  obj_rgb_freeze_early: true
+  obj_split_heads: true
+  obj_trans_use_shared: true         # Hybrid: trans uses unrotated v1/v2 features; rot uses DINOv2 only
+  obj_rot_allocentric: true          # R_cam = R_ray @ R_allo (trans stays camera-space hand_residual)
+  obj_per_class_outputs: false       # Shared trunk + class emb -> better cross-object regularization
+  use_phys_proj: true                # Concave-safe physical projection at eval time (no GT!)
+  phys_proj_num_points: 1024
+  phys_proj_steps: 12
+  phys_proj_step_size: 0.90
+  phys_proj_clearance_m: 0.002
+  phys_proj_max_shift_m: 0.040
+  phys_proj_exclude_ycb_ids: [13, 14]  # Skip hollow open-cavity bowl & mug (real PD already ~0.5-1.2 mm)
+  default_depth_m: 0.65
+  joints_source: "rel_head"
+
+loss:
+  coord_loss_type: "smooth_l1"
+  rot_loss_type: "rotmat"
+  use_symmetric_adds: false          # Matches exact Table 2 standard ADD (preserves 024_bowl!)
+  mask_rot_on_symmetric: false
+  w_mano_pose: 0.0
+  w_mano_trans: 0.0
+  w_mesh_verts: 0.0
+  w_mano_joints: 0.0
+  w_joints_rel: 0.0
+  w_obj_trans: 25.0
+  w_obj_rot: 3.0
+  w_rel_trans: 25.0
+  w_obj_points_add: 0.0              # Decoupled: use `w_obj_rot_add` so rotated R never clashes with unrotated t
+  w_obj_rot_add: 40.0                # Pure-rotation 256-pt YCB ADD loss (weights large objects by 3D diameter!)
+  num_obj_points: 256
+  w_reproj_2d: 0.0
+  w_penetration: 5.0                 # Mild training regularization; PhysProj resolves residual PD at eval
+  penetration_margin_m: 0.0
+  penetration_max_weight: 1.0
+  penetration_hand_grad_scale: 0.0
+  penetration_hand_noise_m: 0.0      # Zero ballooning of object translation!
+
+training:
+  epochs: 8
+  lr: 3.0e-4
+  obj_rgb_lr_mult: 1.0
+  min_lr: 5.0e-6
+  weight_decay: 5.0e-3
+  warmup_epochs: 1
+  grad_clip_norm: 5.0
+  cached_feat_noise_std: 0.03
+  obj_aug_rot_deg: 30.0              # Preserves upright gravity while breaking 4-trial memorization
+  obj_aug_scale_range: [0.85, 1.15]
+  obj_aug_shift_frac: 0.08
+  obj_aug_p: 0.85
+  eval_pd_every: 0
+  checkpoint_prefix: "hoi_v5_hybrid"
+
+checkpointing:
+  save_every_epoch: true
+  keep_best_metric: "val/add"        # Frozen hand (MPVPE=42.02 mm) -> optimize Val ADD directly!

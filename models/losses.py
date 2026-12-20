@@ -146,6 +146,7 @@ class HOIMultiTaskLoss(nn.Module):
         w_rel_trans: float = 10.0,
         # Improved ablation weights (0.0 in Baseline MVP)
         w_obj_points_add: float = 0.0,
+        w_obj_rot_add: float = 0.0,
         w_reproj_2d: float = 0.0,
         w_penetration: float = 0.0,
         # Formulation switches
@@ -175,6 +176,7 @@ class HOIMultiTaskLoss(nn.Module):
             "obj_rot": float(w_obj_rot),
             "rel_trans": float(w_rel_trans),
             "obj_points_add": float(w_obj_points_add),
+            "obj_rot_add": float(w_obj_rot_add),
             "reproj_2d": float(w_reproj_2d),
             "penetration": float(w_penetration),
         }
@@ -418,10 +420,12 @@ class HOIMultiTaskLoss(nn.Module):
                 gt_rel = gt_obj_t - batch["mano_trans"].to(dev).float()
             terms["rel_trans"] = _coord_loss(pred_rel, gt_rel, self.coord_loss_type)
 
-            # 6. Differentiable YCB point-cloud ADD loss (+ reuse transformed points for penetration)
+            # 6. Differentiable YCB point-cloud ADD loss (+ pure-rotation ADD + reuse transformed points)
             pred_obj_pts: Optional[torch.Tensor] = None
             need_pts = self.obj_points_bank is not None and (
-                self.weights["obj_points_add"] > 0.0 or self.weights["penetration"] > 0.0
+                self.weights["obj_points_add"] > 0.0
+                or self.weights["obj_rot_add"] > 0.0
+                or self.weights["penetration"] > 0.0
             )
             if need_pts and self.weights["obj_points_add"] > 0.0:
                 terms["obj_points_add"], pred_obj_pts = self._compute_add_point_loss(
@@ -429,8 +433,16 @@ class HOIMultiTaskLoss(nn.Module):
                 )
             else:
                 terms["obj_points_add"] = zero
-                if need_pts:
+                if need_pts and self.weights["penetration"] > 0.0:
                     pred_obj_pts = self._transform_object_points(obj_cls, preds["obj_rotmat"], preds["obj_trans"])
+
+            if self.obj_points_bank is not None and self.weights["obj_rot_add"] > 0.0:
+                zero_t = torch.zeros_like(gt_obj_t)
+                terms["obj_rot_add"], _ = self._compute_add_point_loss(
+                    preds["obj_rotmat"], zero_t, gt_obj_R, zero_t, obj_cls
+                )
+            else:
+                terms["obj_rot_add"] = zero
 
             # 7. Optional 2D reprojection loss
             if self.weights["reproj_2d"] > 0.0 and "hand_joints_3d" in preds and "intrinsics" in batch and "hand_joints_2d" in batch:
@@ -480,9 +492,10 @@ def build_hoi_loss(
     paths = cfg.get("resolved_paths", {})
 
     w_add = float(lcfg.get("w_obj_points_add", 0.0))
+    w_rot_add = float(lcfg.get("w_obj_rot_add", 0.0))
     w_pen = float(lcfg.get("w_penetration", 0.0))
     pts_bank, nrm_bank = None, None
-    if w_add > 0.0 or w_pen > 0.0:
+    if w_add > 0.0 or w_rot_add > 0.0 or w_pen > 0.0:
         pts_bank, nrm_bank = load_ycb_surface_bank(
             models_dir=paths.get("models_dir"),
             num_points=int(lcfg.get("num_obj_points", 256)),
@@ -500,6 +513,7 @@ def build_hoi_loss(
         w_obj_rot=float(lcfg.get("w_obj_rot", 1.0)),
         w_rel_trans=float(lcfg.get("w_rel_trans", 10.0)),
         w_obj_points_add=w_add,
+        w_obj_rot_add=w_rot_add,
         w_reproj_2d=float(lcfg.get("w_reproj_2d", 0.0)),
         w_penetration=w_pen,
         coord_loss_type=str(lcfg.get("coord_loss_type", "mse")),

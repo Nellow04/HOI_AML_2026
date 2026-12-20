@@ -71,6 +71,7 @@ class PhysicalPenetrationProjector(nn.Module):
         step_size: float = 0.85,
         clearance_m: float = 0.0015,
         max_shift_m: float = 0.045,
+        exclude_ycb_ids: Tuple[int, ...] = (13, 14),
     ) -> None:
         super().__init__()
         pts = obj_points_bank.detach().float()
@@ -79,6 +80,11 @@ class PhysicalPenetrationProjector(nn.Module):
         self.register_buffer("nrm_bank", nrms)
         self.register_buffer("bbox_min", pts.amin(dim=1))
         self.register_buffer("bbox_max", pts.amax(dim=1))
+        excl = torch.zeros(pts.shape[0], dtype=torch.bool)
+        for ycb_id in exclude_ycb_ids:
+            if 1 <= int(ycb_id) <= pts.shape[0]:
+                excl[int(ycb_id) - 1] = True
+        self.register_buffer("exclude_mask", excl)
         self.steps = int(steps)
         self.step_size = float(step_size)
         self.clearance_m = float(clearance_m)
@@ -118,7 +124,7 @@ class PhysicalPenetrationProjector(nn.Module):
             signed_in = (-((hv_obj - nearest_p) * nearest_n).sum(dim=-1)).clamp(max=0.05)
             pen = F.relu(signed_in) * in_aabb.float()  # (B, 778)
             max_pen, max_idx = pen.max(dim=1)  # (B,)
-            active = max_pen > 1e-4
+            active = (max_pen > 1e-4) & (~self.exclude_mask[cls])
             if not bool(active.any()):
                 break
 
@@ -489,6 +495,7 @@ class ObjectPoseHead(nn.Module):
         split_heads: bool = False,
         rot_in_dim: Optional[int] = None,
         allocentric_rot: bool = False,
+        allocentric_trans: Optional[bool] = None,
         per_class_outputs: bool = False,
     ) -> None:
         super().__init__()
@@ -503,6 +510,7 @@ class ObjectPoseHead(nn.Module):
         self.default_depth_m = float(default_depth_m)
         self.split_heads = bool(split_heads)
         self.allocentric_rot = bool(allocentric_rot)
+        self.allocentric_trans = bool(allocentric_rot) if allocentric_trans is None else bool(allocentric_trans)
         self.per_class_outputs = bool(per_class_outputs)
 
         self.obj_category_emb = nn.Embedding(self.num_obj_classes, int(obj_emb_dim))
@@ -600,7 +608,7 @@ class ObjectPoseHead(nn.Module):
                 raw_t, raw_r = raw_t_all, raw_r_all
 
         if self.obj_trans_mode == "hand_residual":
-            if self.allocentric_rot and ray_rotmat is not None:
+            if self.allocentric_trans and ray_rotmat is not None:
                 delta_t = torch.bmm(ray_rotmat.to(dtype=raw_t.dtype), raw_t.unsqueeze(-1)).squeeze(-1)
                 delta_t = torch.stack([delta_t[:, 0] * sign_x, delta_t[:, 1], delta_t[:, 2]], dim=-1)
             else:
@@ -653,6 +661,7 @@ class HOINet(nn.Module):
         obj_rgb_freeze_early: bool = True,
         obj_rgb_freeze_until_layer3: bool = False,
         obj_split_heads: bool = False,
+        obj_trans_use_shared: bool = False,
         obj_rot_allocentric: bool = False,
         obj_per_class_outputs: bool = False,
         use_phys_proj: bool = False,
@@ -660,6 +669,7 @@ class HOINet(nn.Module):
         phys_proj_step_size: float = 0.85,
         phys_proj_clearance_m: float = 0.0015,
         phys_proj_max_shift_m: float = 0.045,
+        phys_proj_exclude_ycb_ids: Tuple[int, ...] = (13, 14),
         phys_obj_points_bank: Optional[torch.Tensor] = None,
         phys_obj_normals_bank: Optional[torch.Tensor] = None,
         canonical_right_hand_unflip: bool = False,
@@ -680,6 +690,7 @@ class HOINet(nn.Module):
         self.use_obj_rgb_branch = bool(use_obj_rgb_branch)
         self.obj_rgb_dim = int(obj_rgb_dim) if self.use_obj_rgb_branch else 0
         self.obj_split_heads = bool(obj_split_heads)
+        self.obj_trans_use_shared = bool(obj_trans_use_shared)
         self.obj_rot_allocentric = bool(obj_rot_allocentric)
         self.obj_per_class_outputs = bool(obj_per_class_outputs)
         self.use_phys_proj = bool(use_phys_proj)
@@ -728,11 +739,13 @@ class HOINet(nn.Module):
             dropout=dropout,
         )
         if self.obj_split_heads:
-            # Decoupled anti-shortcut inputs:
-            #   rot_head   <- ONLY visual `obj_rgb_feat` (+ class embedding) -> allocentric 6D rot
-            #   trans_head <- [obj_rgb_feat, allocentric relative hand joints (63), depth (1), angular_scale (1)]
             visual_dim = self.obj_rgb_dim if self.use_obj_rgb_branch else (LATENT_DIM + side_dim)
-            obj_in_dim = visual_dim + 63 + 2
+            if self.obj_trans_use_shared:
+                # Hybrid v5: trans_head keeps v1/v2's strong unrotated hand+scene features (`Trans ~ 49 mm`),
+                # while rot_head stays strictly visual-only allocentric (`DINOv2 -> R_allo`).
+                obj_in_dim = LATENT_DIM + side_dim + crop_in + hand_ctx + hand_pose_ctx
+            else:
+                obj_in_dim = visual_dim + 63 + 2
             obj_rot_in_dim: Optional[int] = visual_dim
         else:
             obj_in_dim = LATENT_DIM + side_dim + crop_in + hand_ctx + hand_pose_ctx + self.obj_rgb_dim
@@ -750,6 +763,7 @@ class HOINet(nn.Module):
             split_heads=self.obj_split_heads,
             rot_in_dim=obj_rot_in_dim,
             allocentric_rot=self.obj_rot_allocentric,
+            allocentric_trans=self.obj_rot_allocentric and (not self.obj_trans_use_shared),
             per_class_outputs=self.obj_per_class_outputs,
         )
 
@@ -762,6 +776,7 @@ class HOINet(nn.Module):
                 step_size=phys_proj_step_size,
                 clearance_m=phys_proj_clearance_m,
                 max_shift_m=phys_proj_max_shift_m,
+                exclude_ycb_ids=phys_proj_exclude_ycb_ids,
             )
 
     @property
@@ -841,19 +856,29 @@ class HOINet(nn.Module):
 
         if self.obj_split_heads:
             vis_feat = obj_rgb_feat if obj_rgb_feat is not None else base_feat
-            j_rel = joints_canon.detach().float()
-            if aug_rotmat is not None:
-                # Rotate hand relative joints identically to the GPU-warped RGB crop
-                j_rel = torch.bmm(j_rel, aug_rotmat.to(device=dev, dtype=torch.float32).transpose(-1, -2))
-            if ray_rotmat is not None:
-                # Express hand joints in allocentric crop ray frame: R_ray^T @ v = (v^T @ R_ray)^T
-                j_rel = torch.bmm(j_rel, ray_rotmat)
-            hand_depth = canon_trans.detach().float().norm(dim=-1, keepdim=True)
-            ang_scale = crop_feat[:, 2:3].float()
-            trans_in = torch.cat(
-                [vis_feat, j_rel.reshape(bsz, 63).to(dtype=dtype), hand_depth.to(dtype=dtype), ang_scale.to(dtype=dtype)],
-                dim=-1,
-            )
+            if self.obj_trans_use_shared:
+                t_parts = [base_feat]
+                if self.use_crop_meta:
+                    t_parts.append(crop_feat)
+                if self.obj_trans_mode == "hand_residual":
+                    t_parts.extend([canon_trans.detach(), joints_canon.reshape(bsz, 63).detach()])
+                if self.obj_use_hand_pose:
+                    t_parts.append(mano_pose.detach())
+                trans_in = torch.cat(t_parts, dim=-1)
+            else:
+                j_rel = joints_canon.detach().float()
+                if aug_rotmat is not None:
+                    # Rotate hand relative joints identically to the GPU-warped RGB crop
+                    j_rel = torch.bmm(j_rel, aug_rotmat.to(device=dev, dtype=torch.float32).transpose(-1, -2))
+                if ray_rotmat is not None:
+                    # Express hand joints in allocentric crop ray frame: R_ray^T @ v = (v^T @ R_ray)^T
+                    j_rel = torch.bmm(j_rel, ray_rotmat)
+                hand_depth = canon_trans.detach().float().norm(dim=-1, keepdim=True)
+                ang_scale = crop_feat[:, 2:3].float()
+                trans_in = torch.cat(
+                    [vis_feat, j_rel.reshape(bsz, 63).to(dtype=dtype), hand_depth.to(dtype=dtype), ang_scale.to(dtype=dtype)],
+                    dim=-1,
+                )
             obj_trans, obj_quat, obj_rotmat = self.object_pose_head(
                 trans_in,
                 obj_class_idx,
@@ -894,7 +919,7 @@ class HOINet(nn.Module):
         if self.mano_layer is not None:
             with torch.set_grad_enabled(not self._hand_frozen and torch.is_grad_enabled()):
                 verts_3d, joints_mano = self.mano_layer(mano_pose, mano_trans, mano_betas=mano_betas, is_left_hand=side_idx)
-            if aug_rotmat is not None:
+            if aug_rotmat is not None and not self.obj_trans_use_shared:
                 # Keep reconstructed hand mesh aligned with GPU-augmented object pose for penetration loss
                 R_a = aug_rotmat.to(device=dev, dtype=torch.float32)
                 w0 = joints_mano[:, 0:1, :]
@@ -981,6 +1006,7 @@ def build_hoi_model(
         obj_rgb_freeze_early=bool(mcfg.get("obj_rgb_freeze_early", True)),
         obj_rgb_freeze_until_layer3=bool(mcfg.get("obj_rgb_freeze_until_layer3", False)),
         obj_split_heads=bool(mcfg.get("obj_split_heads", False)),
+        obj_trans_use_shared=bool(mcfg.get("obj_trans_use_shared", False)),
         obj_rot_allocentric=bool(mcfg.get("obj_rot_allocentric", False)),
         obj_per_class_outputs=bool(mcfg.get("obj_per_class_outputs", False)),
         use_phys_proj=use_phys_proj,
@@ -988,6 +1014,7 @@ def build_hoi_model(
         phys_proj_step_size=float(mcfg.get("phys_proj_step_size", 0.85)),
         phys_proj_clearance_m=float(mcfg.get("phys_proj_clearance_m", 0.0015)),
         phys_proj_max_shift_m=float(mcfg.get("phys_proj_max_shift_m", 0.045)),
+        phys_proj_exclude_ycb_ids=tuple(int(x) for x in mcfg.get("phys_proj_exclude_ycb_ids", (13, 14))),
         phys_obj_points_bank=phys_pts,
         phys_obj_normals_bank=phys_nrms,
         canonical_right_hand_unflip=unflip,

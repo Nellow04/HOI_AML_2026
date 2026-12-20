@@ -273,6 +273,7 @@ def apply_gpu_inplane_aug(
     scale_range: Tuple[float, float] = (1.0, 1.0),
     shift_frac: float = 0.0,
     p: float = 0.85,
+    rotate_trans: bool = True,
 ) -> Tuple[torch.Tensor, Dict[str, torch.Tensor], Optional[torch.Tensor]]:
     """Exact GPU-vectorized 3D-consistent in-plane rotation + scale/shift crop augmentation.
 
@@ -343,15 +344,15 @@ def apply_gpu_inplane_aug(
     gt_R = batch["obj_rotmat"].to(device=device, dtype=torch.float32)
     gt_R_aug = torch.bmm(R_aug, gt_R)
     gt_q_aug = rotmat_to_quat_torch(gt_R_aug, canonical_positive_w=True)
-    gt_rel = batch["rel_trans"].to(device=device, dtype=torch.float32)
-    gt_rel_aug = torch.bmm(R_aug, gt_rel.unsqueeze(-1)).squeeze(-1)
-    gt_wrist = batch["hand_joints_3d"][:, 0].to(device=device, dtype=torch.float32)
-    gt_obj_t_aug = gt_wrist + gt_rel_aug
-
     aug_batch["obj_rotmat"] = gt_R_aug
     aug_batch["obj_quat"] = gt_q_aug
-    aug_batch["rel_trans"] = gt_rel_aug
-    aug_batch["obj_trans"] = gt_obj_t_aug
+
+    if rotate_trans:
+        gt_rel = batch["rel_trans"].to(device=device, dtype=torch.float32)
+        gt_rel_aug = torch.bmm(R_aug, gt_rel.unsqueeze(-1)).squeeze(-1)
+        gt_wrist = batch["hand_joints_3d"][:, 0].to(device=device, dtype=torch.float32)
+        aug_batch["rel_trans"] = gt_rel_aug
+        aug_batch["obj_trans"] = gt_wrist + gt_rel_aug
     return warped, aug_batch, R_aug
 
 
@@ -423,6 +424,7 @@ def train_one_epoch(
     obj_aug_scale_range: Tuple[float, float] = (1.0, 1.0),
     obj_aug_shift_frac: float = 0.0,
     obj_aug_p: float = 0.85,
+    obj_aug_rotate_trans: bool = True,
 ) -> Dict[str, float]:
     """Run one training epoch with AMP, gradient accumulation, and clipping."""
     model.train()
@@ -462,6 +464,7 @@ def train_one_epoch(
                     scale_range=obj_aug_scale_range,
                     shift_frac=obj_aug_shift_frac,
                     p=obj_aug_p,
+                    rotate_trans=obj_aug_rotate_trans,
                 )
 
         with torch.amp.autocast(device_type=device.type, dtype=amp_dtype, enabled=use_amp):
@@ -618,6 +621,7 @@ def run_hoi_training(
     obj_aug_scale_range = (float(sr[0]), float(sr[1]))
     obj_aug_shift_frac = float(tcfg.get("obj_aug_shift_frac", 0.0))
     obj_aug_p = float(tcfg.get("obj_aug_p", 0.85))
+    obj_aug_rotate_trans = not bool(cfg.get("model", {}).get("obj_trans_use_shared", False))
 
     optimizer, scheduler = build_optimizer_and_scheduler(model, cfg, total_epochs=total_epochs)
     use_scaler = amp_dtype == torch.float16 and device.type == "cuda"
@@ -646,6 +650,7 @@ def run_hoi_training(
             obj_aug_scale_range=obj_aug_scale_range,
             obj_aug_shift_frac=obj_aug_shift_frac,
             obj_aug_p=obj_aug_p,
+            obj_aug_rotate_trans=obj_aug_rotate_trans,
         )
         scheduler.step()
 
