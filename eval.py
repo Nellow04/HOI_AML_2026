@@ -727,8 +727,29 @@ def _extract_state_dict(payload: Any) -> Mapping[str, torch.Tensor]:
     raise RuntimeError(f"Unsupported checkpoint payload type: {type(payload)}")
 
 
-def _load_hoi_model_lazy(cfg: Mapping[str, Any], checkpoint_path: str | None, device: torch.device) -> torch.nn.Module:
-    """Lazy-import `models.hoi_net` (Track 3 — Alessio) so `eval.py` works before Part 3 merges."""
+_HOI_FROZEN_CKPT_PREFIXES = ("encoder.backbone.", "mano_layer.", "obj_rgb_encoder.backbone.")
+
+
+def _hoi_cfg_from_checkpoint(cfg: Mapping[str, Any], ckpt: Any) -> Dict[str, Any]:
+    """Merge checkpoint `model_cfg` on top of `cfg['model']` so any HOI variant reloads cleanly."""
+    hoi_cfg = dict(cfg)
+    model_cfg = dict(cfg.get("model", {}) or {})
+    if isinstance(ckpt, Mapping) and isinstance(ckpt.get("model_cfg"), Mapping):
+        model_cfg.update(ckpt["model_cfg"])
+    if str(model_cfg.get("backbone_type", "")).lower() == "cached_only":
+        model_cfg["backbone_type"] = "hamer"
+    hoi_cfg["model"] = model_cfg
+    return hoi_cfg
+
+
+def _load_hoi_model_lazy(
+    cfg: Mapping[str, Any],
+    checkpoint_path: str | None,
+    device: torch.device,
+    *,
+    attach_mano: bool = False,
+) -> torch.nn.Module:
+    """Lazy-import `models.hoi_net` (Track 3 — Alessio), rebuilding architecture from `ckpt['model_cfg']`."""
     if not checkpoint_path:
         raise ValueError("--checkpoint <path.pth> is required when running `--task hoi`.")
     try:
@@ -740,12 +761,28 @@ def _load_hoi_model_lazy(cfg: Mapping[str, Any], checkpoint_path: str | None, de
         ) from exc
 
     ckpt = torch.load(checkpoint_path, map_location="cpu", weights_only=False)
+    hoi_cfg = _hoi_cfg_from_checkpoint(cfg, ckpt)
     if hasattr(hoi_mod, "build_hoi_model"):
-        model = hoi_mod.build_hoi_model(cfg, device=device)
+        try:
+            model = hoi_mod.build_hoi_model(hoi_cfg, device=device, attach_mano=attach_mano)
+        except TypeError:
+            model = hoi_mod.build_hoi_model(hoi_cfg, device=device)
     else:
         model_cls = getattr(hoi_mod, "HOINet")
-        model = model_cls(cfg)
-    model.load_state_dict(_extract_state_dict(ckpt), strict=False)
+        model = model_cls(hoi_cfg)
+
+    incomp = model.load_state_dict(_extract_state_dict(ckpt), strict=False)
+    if incomp.unexpected_keys:
+        raise RuntimeError(
+            f"[eval.py] Unexpected HOINet keys in {checkpoint_path}: {incomp.unexpected_keys[:10]} "
+            "(config/checkpoint architecture mismatch)."
+        )
+    bad_missing = [k for k in incomp.missing_keys if not k.startswith(_HOI_FROZEN_CKPT_PREFIXES)]
+    if bad_missing:
+        raise RuntimeError(
+            f"[eval.py] Missing trainable HOINet keys in {checkpoint_path}: {bad_missing[:10]} "
+            "(config/checkpoint architecture mismatch)."
+        )
     return model.to(device).eval()
 
 
@@ -858,6 +895,13 @@ def main() -> None:
     if args.task in {"hamer_pretrained", "hamer"} and not canonical_right_hand:
         print("[eval.py] WARNING: Forcing canonical_right_hand=True for HaMeR evaluation.")
         canonical_right_hand = True
+    elif args.task == "hoi" and canonical_right_hand and Path(args.config).name == "base.yaml":
+        print(
+            "[eval.py] WARNING: `configs/base.yaml` sets `canonical_right_hand=True`, whereas "
+            "Track 3 HOI models (`configs/hoi_*.yaml`) train with `canonical_right_hand=False`. "
+            "Forcing `canonical_right_hand=False` (pass an explicit `--config configs/hoi_*.yaml` to override)."
+        )
+        canonical_right_hand = False
 
     eval_batch_size = int(args.batch_size or hw.get("eval_batch_size", hw["batch_size"]))
     num_workers = int(hw.get("num_workers", 2))

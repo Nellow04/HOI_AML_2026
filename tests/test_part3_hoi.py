@@ -446,6 +446,103 @@ class TestTrainingAndCheckpointResume(unittest.TestCase):
                 "ObjectPoseHead did not update during Stage-2 training",
             )
 
+    def test_eval_load_hoi_model_lazy_rebuilds_from_ckpt_model_cfg(self) -> None:
+        import importlib.util
+        from eval import _hoi_cfg_from_checkpoint, _load_hoi_model_lazy
+
+        # Verify cached_only -> hamer restoration
+        restored = _hoi_cfg_from_checkpoint({}, {"model_cfg": {"backbone_type": "cached_only", "dropout": 0.25}})
+        self.assertEqual(restored["model"]["backbone_type"], "hamer")
+        self.assertEqual(restored["model"]["dropout"], 0.25)
+
+        # Save an improved HOINet and reload using ONLY base.yaml
+        has_tv = importlib.util.find_spec("torchvision") is not None
+        cfg_imp = load_config("configs/hoi_improved.yaml", profile="cpu_debug")
+        cfg_imp["model"]["backbone_type"] = "mock"
+        cfg_imp["model"]["obj_rgb_pretrained"] = False
+        cfg_imp["model"]["use_obj_rgb_branch"] = has_tv
+        m_src = build_hoi_model(cfg_imp, device="cpu", use_mock_backbone=True, use_mock_mano=True)
+        m_src.eval()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ckpt_path = Path(tmp) / "hoi_imp_test.pth"
+            torch.save(
+                {
+                    "model_state_dict": extract_trainable_state_dict(m_src),
+                    "model_cfg": cfg_imp["model"],
+                },
+                ckpt_path,
+            )
+            cfg_base = load_config("configs/base.yaml", profile="cpu_debug")
+            m_loaded = _load_hoi_model_lazy(cfg_base, str(ckpt_path), device=torch.device("cpu"))
+            self.assertEqual(m_loaded.use_obj_rgb_branch, has_tv)
+            self.assertTrue(m_loaded.obj_use_hand_pose)
+            self.assertTrue(m_loaded.use_crop_meta)
+            self.assertEqual(m_loaded.obj_trans_mode, "hand_residual")
+            self.assertIsNone(m_loaded.mano_layer)
+
+            # Corrupt checkpoint key should raise instead of silently ignoring
+            bad_path = Path(tmp) / "bad.pth"
+            torch.save(
+                {
+                    "model_state_dict": {"nonexistent_head.weight": torch.zeros(1)},
+                    "model_cfg": cfg_imp["model"],
+                },
+                bad_path,
+            )
+            with self.assertRaises(RuntimeError):
+                _load_hoi_model_lazy(cfg_base, str(bad_path), device=torch.device("cpu"))
+
+    def test_diagnose_hoi_add_decomposition_math(self) -> None:
+        from scripts.diagnose_hoi_add import decompose_add_sample, geodesic_angle_deg, summarize_diagnostics
+
+        R_id = np.eye(3, dtype=np.float64)
+        R_z90 = np.array([[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]], dtype=np.float64)
+        R_z180 = np.array([[-1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, 1.0]], dtype=np.float64)
+        self.assertAlmostEqual(geodesic_angle_deg(R_id, R_id), 0.0, places=5)
+        self.assertAlmostEqual(geodesic_angle_deg(R_z90, R_id), 90.0, places=4)
+        self.assertAlmostEqual(geodesic_angle_deg(R_z180, R_id), 180.0, places=4)
+
+        # Symmetric cube corners (radius ~ 50 mm): 180 deg Z rotation maps set onto itself -> ADD-S == 0!
+        pts = np.array(
+            [
+                [0.05, 0.0, 0.0],
+                [-0.05, 0.0, 0.0],
+                [0.0, 0.05, 0.0],
+                [0.0, -0.05, 0.0],
+            ],
+            dtype=np.float64,
+        )
+        gt_w = np.array([0.0, 0.0, 0.60])
+        gt_t = np.array([0.0, 0.0, 0.65])
+
+        # Pure 30 mm Z-shift inherited from wrist (rel offset exact!)
+        pred_w = gt_w + np.array([0.0, 0.0, 0.030])
+        pred_t = gt_t + np.array([0.0, 0.0, 0.030])
+        d_trans = decompose_add_sample(R_id, pred_t, R_id, gt_t, pred_w, gt_w, pts, is_symmetric=False)
+        self.assertAlmostEqual(d_trans["add"], 30.0, places=4)
+        self.assertAlmostEqual(d_trans["trans_err"], 30.0, places=4)
+        self.assertAlmostEqual(d_trans["add_rot_only"], 0.0, places=4)
+        self.assertAlmostEqual(d_trans["rel_trans_err"], 0.0, places=4)
+        self.assertAlmostEqual(d_trans["add_with_gt_wrist"], 0.0, places=4)
+
+        # Pure 180 deg Z-flip on symmetric object: ADD = 100 mm, ADD-S = 0 mm
+        d_sym = decompose_add_sample(R_z180, gt_t, R_id, gt_t, gt_w, gt_w, pts, is_symmetric=True)
+        self.assertAlmostEqual(d_sym["add"], 100.0, places=4)
+        self.assertAlmostEqual(d_sym["add_s"], 0.0, places=4)
+        self.assertAlmostEqual(d_sym["rot_deg"], 180.0, places=4)
+
+        summary = summarize_diagnostics(
+            {"MPVPE": 42.0, "RRV": 20.0, "PAV": 6.0, "AUCV": 0.45, "MPJPE": 40.0, "RRJ": 15.0, "PAJ": 7.0, "AUCJ": 0.44, "ADD": 98.7, "PD": 1.8},
+            [{"row_id": 1, "obj_id": 13, "is_left_hand": 0, "serial": "836212060125", "mpvpe": 42.0, "mpjpe": 40.0, "pd": 1.8, "pd_mean": 0.9, **d_sym}],
+            object_diameters_mm={13: 100.0},
+        )
+        self.assertTrue(summary["baseline_check"]["MPVPE"]["beats_baseline"])
+        self.assertFalse(summary["baseline_check"]["ADD"]["beats_baseline"])
+        self.assertTrue(summary["baseline_check"]["PD"]["beats_baseline"])
+        self.assertEqual(len(summary["per_object"]), 1)
+        self.assertTrue(summary["per_object"][0]["symmetric"])
+
 
 if __name__ == "__main__":
     unittest.main()
