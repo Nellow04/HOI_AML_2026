@@ -44,25 +44,34 @@ def compute_rotation_loss(
     pred_rotmat: Optional[torch.Tensor] = None,
     gt_rotmat: Optional[torch.Tensor] = None,
     mode: str = "antipodal_mse",
+    sample_mask: Optional[torch.Tensor] = None,
 ) -> torch.Tensor:
     """Compute 3D rotation loss (`mse`, `antipodal_mse`, `geodesic`, or `rotmat`)."""
     qp = F.normalize(pred_quat.float(), dim=-1, eps=1e-8)
     qg = F.normalize(gt_quat.float(), dim=-1, eps=1e-8)
 
     if mode == "mse":
-        return F.mse_loss(qp, qg)
-    if mode == "antipodal_mse":
+        per_sample = (qp - qg).pow(2).mean(dim=-1)
+    elif mode == "antipodal_mse":
         d_pos = (qp - qg).pow(2).sum(dim=-1)
         d_neg = (qp + qg).pow(2).sum(dim=-1)
-        return torch.minimum(d_pos, d_neg).mean()
-    if mode == "geodesic":
+        per_sample = torch.minimum(d_pos, d_neg)
+    elif mode == "geodesic":
         dot = (qp * qg).sum(dim=-1).abs().clamp(max=1.0 - 1e-7)
-        return (1.0 - dot).mean()
-    if mode == "rotmat":
+        per_sample = 1.0 - dot
+    elif mode == "rotmat":
         if pred_rotmat is None or gt_rotmat is None:
             raise ValueError("`pred_rotmat` and `gt_rotmat` are required when `rot_loss_type='rotmat'`.")
-        return F.mse_loss(pred_rotmat.float(), gt_rotmat.float())
-    raise ValueError(f"Unsupported rot_loss_type: '{mode}'")
+        per_sample = (pred_rotmat.float() - gt_rotmat.float()).pow(2).mean(dim=(-1, -2))
+    else:
+        raise ValueError(f"Unsupported rot_loss_type: '{mode}'")
+
+    if sample_mask is not None:
+        m = sample_mask.to(device=per_sample.device, dtype=torch.bool).view(-1)
+        if not bool(m.any()):
+            return per_sample.sum() * 0.0
+        return per_sample[m].mean()
+    return per_sample.mean()
 
 
 def load_ycb_surface_bank(
@@ -143,9 +152,11 @@ class HOIMultiTaskLoss(nn.Module):
         coord_loss_type: str = "mse",
         rot_loss_type: str = "mse",
         use_symmetric_adds: bool = False,
+        mask_rot_on_symmetric: bool = False,
         penetration_margin_m: float = 0.002,
         penetration_max_weight: float = 1.0,
         penetration_hand_grad_scale: float = 0.25,
+        penetration_hand_noise_m: float = 0.0,
         img_w: int = 640,
         img_h: int = 480,
         # Optional external geometry helpers
@@ -170,9 +181,11 @@ class HOIMultiTaskLoss(nn.Module):
         self.coord_loss_type = coord_loss_type
         self.rot_loss_type = rot_loss_type
         self.use_symmetric_adds = bool(use_symmetric_adds)
+        self.mask_rot_on_symmetric = bool(mask_rot_on_symmetric)
         self.penetration_margin_m = float(penetration_margin_m)
         self.penetration_max_weight = float(penetration_max_weight)
         self.penetration_hand_grad_scale = float(penetration_hand_grad_scale)
+        self.penetration_hand_noise_m = float(penetration_hand_noise_m)
         self.img_w = float(img_w)
         self.img_h = float(img_h)
         self.mano_layer = mano_layer
@@ -383,6 +396,8 @@ class HOIMultiTaskLoss(nn.Module):
             gt_obj_t = batch["obj_trans"].to(dev).float()
             gt_obj_q = batch["obj_quat"].to(dev).float()
             gt_obj_R = batch["obj_rotmat"].to(dev).float()
+            obj_cls = batch["obj_class_idx"].to(dev).long().view(-1).clamp(0, NUM_YCB_CLASSES - 1)
+            rot_mask = (~self.sym_class_mask[obj_cls]) if self.mask_rot_on_symmetric else None
 
             terms["obj_trans"] = _coord_loss(preds["obj_trans"].float(), gt_obj_t, self.coord_loss_type)
             terms["obj_rot"] = compute_rotation_loss(
@@ -391,6 +406,7 @@ class HOIMultiTaskLoss(nn.Module):
                 pred_rotmat=preds.get("obj_rotmat"),
                 gt_rotmat=gt_obj_R,
                 mode=self.rot_loss_type,
+                sample_mask=rot_mask,
             )
 
             # 5. Relative hand-object translation consistency (`L_rel_trans`)
@@ -404,7 +420,6 @@ class HOIMultiTaskLoss(nn.Module):
 
             # 6. Differentiable YCB point-cloud ADD loss (+ reuse transformed points for penetration)
             pred_obj_pts: Optional[torch.Tensor] = None
-            obj_cls = batch["obj_class_idx"].to(dev).long().view(-1).clamp(0, NUM_YCB_CLASSES - 1)
             need_pts = self.obj_points_bank is not None and (
                 self.weights["obj_points_add"] > 0.0 or self.weights["penetration"] > 0.0
             )
@@ -427,8 +442,12 @@ class HOIMultiTaskLoss(nn.Module):
 
             # 8. Optional penetration regularization
             if self.weights["penetration"] > 0.0 and "hand_verts_3d" in preds and pred_obj_pts is not None:
+                hv_pen = preds["hand_verts_3d"]
+                if self.training and self.penetration_hand_noise_m > 0.0:
+                    noise = torch.randn(hv_pen.shape[0], 1, 3, device=hv_pen.device, dtype=hv_pen.dtype)
+                    hv_pen = hv_pen + noise * self.penetration_hand_noise_m
                 terms["penetration"] = self._compute_penetration_loss(
-                    preds["hand_verts_3d"],
+                    hv_pen,
                     pred_obj_pts,
                     pred_obj_R=preds["obj_rotmat"],
                     pred_obj_t=preds["obj_trans"],
@@ -486,9 +505,11 @@ def build_hoi_loss(
         coord_loss_type=str(lcfg.get("coord_loss_type", "mse")),
         rot_loss_type=str(lcfg.get("rot_loss_type", "mse")),
         use_symmetric_adds=bool(lcfg.get("use_symmetric_adds", False)),
+        mask_rot_on_symmetric=bool(lcfg.get("mask_rot_on_symmetric", False)),
         penetration_margin_m=float(lcfg.get("penetration_margin_m", 0.002)),
         penetration_max_weight=float(lcfg.get("penetration_max_weight", 1.0)),
         penetration_hand_grad_scale=float(lcfg.get("penetration_hand_grad_scale", 0.25)),
+        penetration_hand_noise_m=float(lcfg.get("penetration_hand_noise_m", 0.0)),
         img_w=int(ds_cfg.get("image_width", 640)),
         img_h=int(ds_cfg.get("image_height", 480)),
         mano_layer=mano_layer,

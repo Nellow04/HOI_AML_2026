@@ -431,7 +431,8 @@ def _load_model_for_diagnosis(
     if use_cached_vit:
         build_cfg["model"] = dict(hoi_cfg.get("model", {}), backbone_type="cached_only")
 
-    model = build_hoi_model(build_cfg, device=device, attach_mano=False)
+    need_mano = bool(hoi_cfg.get("model", {}).get("use_phys_proj", False))
+    model = build_hoi_model(build_cfg, device=device, attach_mano=need_mano)
     incomp = model.load_state_dict(_extract_state_dict(ckpt), strict=False)
     if incomp.unexpected_keys:
         raise RuntimeError(f"Unexpected keys in {ckpt_path}: {incomp.unexpected_keys[:10]}")
@@ -557,6 +558,8 @@ def main() -> None:
                     image=images,
                     crop_meta=crop_meta,
                     obj_class_idx=obj_class_idx,
+                    is_left_hand=batch["is_left_hand"].to(device, non_blocking=True),
+                    mano_betas=batch["mano_betas"].to(device, non_blocking=True),
                     cached_vit_feat=cached_t,
                 )
 

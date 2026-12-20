@@ -1,0 +1,88 @@
+# ==============================================================================
+# Part 3 — HOI v4 Ablation Twin (ResNet-18 layer4-only + Allocentric Decoupled
+#          Per-Class Heads + GPU 3D-Consistent In-Plane Aug + Phys Proj)
+# ==============================================================================
+# Same anti-overfitting v4 recipe as `configs/hoi_v4_dinov2.yaml`, comparing a
+# lightly adapted ResNet-18 (`conv1..layer3` frozen; only `layer4` + spatial neck
+# trainable) against frozen DINOv2-Small on Validation.
+
+experiment:
+  name: "p3_hoi_v4_resnet18"
+  seed: 42
+
+dataset:
+  canonical_right_hand: false
+
+model:
+  backbone_type: "hamer"
+  backbone_dim: 1280
+  proj_hidden_dim: 1024
+  head_hidden_dim: 512            # Matches Stage-1 `hoi_best.pth` hand heads exactly!
+  obj_head_hidden_dim: 384        # Leaner object sub-heads to prevent 80-scene overfitting
+  obj_emb_dim: 64
+  use_hand_side_emb: false
+  dropout: 0.35
+  use_crop_meta: true
+  use_cliff_trans: true
+  obj_trans_mode: "hand_residual"
+  obj_rot_mode: "rot6d"
+  obj_use_hand_pose: false
+  use_obj_rgb_branch: true
+  obj_rgb_backbone: "resnet18"
+  obj_rgb_dim: 256
+  obj_rgb_pretrained: true
+  obj_rgb_freeze_early: true
+  obj_rgb_freeze_until_layer3: true  # Freeze conv1..layer3; adapt only layer4 + spatial neck
+  obj_split_heads: true
+  obj_rot_allocentric: true
+  obj_per_class_outputs: true
+  use_phys_proj: true
+  phys_proj_num_points: 512
+  phys_proj_steps: 8
+  phys_proj_step_size: 0.85
+  phys_proj_clearance_m: 0.0015
+  phys_proj_max_shift_m: 0.045
+  default_depth_m: 0.65
+  joints_source: "rel_head"
+
+loss:
+  coord_loss_type: "smooth_l1"
+  rot_loss_type: "rotmat"
+  use_symmetric_adds: true
+  mask_rot_on_symmetric: true
+  w_mano_pose: 0.0
+  w_mano_trans: 0.0
+  w_mesh_verts: 0.0
+  w_mano_joints: 0.0
+  w_joints_rel: 0.0
+  w_obj_trans: 25.0
+  w_obj_rot: 4.0
+  w_rel_trans: 25.0
+  w_obj_points_add: 35.0
+  num_obj_points: 256
+  w_reproj_2d: 0.0
+  w_penetration: 30.0
+  penetration_margin_m: 0.0
+  penetration_max_weight: 1.5
+  penetration_hand_grad_scale: 0.0
+  penetration_hand_noise_m: 0.015
+
+training:
+  epochs: 15
+  lr: 3.0e-4
+  obj_rgb_lr_mult: 0.35              # Conservative transfer-learning LR for ResNet-18 layer4
+  min_lr: 5.0e-6
+  weight_decay: 1.0e-2
+  warmup_epochs: 2
+  grad_clip_norm: 5.0
+  cached_feat_noise_std: 0.05
+  obj_aug_rot_deg: 45.0
+  obj_aug_scale_range: [0.85, 1.15]
+  obj_aug_shift_frac: 0.08
+  obj_aug_p: 0.85
+  eval_pd_every: 0
+  checkpoint_prefix: "hoi_v4_resnet18"
+
+checkpointing:
+  save_every_epoch: true
+  keep_best_metric: "val/add"

@@ -542,8 +542,14 @@ def evaluate_hoi_loader(
         crop_meta = batch["crop_meta"].to(device, non_blocking=True)
         obj_class_idx = batch["obj_class_idx"].to(device, non_blocking=True)
 
+        extra_kw: Dict[str, torch.Tensor] = {}
+        if "is_left_hand" in batch and _accepts_kwarg(model, "is_left_hand"):
+            extra_kw["is_left_hand"] = batch["is_left_hand"].to(device, non_blocking=True)
+        if "mano_betas" in batch and _accepts_kwarg(model, "mano_betas"):
+            extra_kw["mano_betas"] = batch["mano_betas"].to(device, non_blocking=True)
+
         with torch.amp.autocast(device_type=device.type, dtype=amp_dtype, enabled=amp_dtype is not None):
-            out = model(images, crop_meta, obj_class_idx)
+            out = model(images, crop_meta, obj_class_idx, **extra_kw)
 
         # Resolve predicted hand vertices & 21 joints (meters)
         if "pred_hand_verts" in out and "pred_hand_joints" in out:
@@ -731,11 +737,17 @@ _HOI_FROZEN_CKPT_PREFIXES = ("encoder.backbone.", "mano_layer.", "obj_rgb_encode
 
 
 def _hoi_cfg_from_checkpoint(cfg: Mapping[str, Any], ckpt: Any) -> Dict[str, Any]:
-    """Merge checkpoint `model_cfg` on top of `cfg['model']` so any HOI variant reloads cleanly."""
+    """Rebuild `cfg['model']` cleanly from `ckpt['model_cfg']` without leaking newer YAML keys."""
     hoi_cfg = dict(cfg)
-    model_cfg = dict(cfg.get("model", {}) or {})
-    if isinstance(ckpt, Mapping) and isinstance(ckpt.get("model_cfg"), Mapping):
-        model_cfg.update(ckpt["model_cfg"])
+    yaml_model_cfg = dict(cfg.get("model", {}) or {})
+    if isinstance(ckpt, Mapping) and isinstance(ckpt.get("model_cfg"), Mapping) and ckpt["model_cfg"]:
+        # Prefer the checkpoint's exact saved architecture dict so older checkpoints
+        # (e.g. v1 without `use_obj_rgb_branch`) never inherit newer flags from YAML.
+        model_cfg = dict(ckpt["model_cfg"])
+        if "backbone_type" not in model_cfg and "backbone_type" in yaml_model_cfg:
+            model_cfg["backbone_type"] = yaml_model_cfg["backbone_type"]
+    else:
+        model_cfg = yaml_model_cfg
     if str(model_cfg.get("backbone_type", "")).lower() == "cached_only":
         model_cfg["backbone_type"] = "hamer"
     hoi_cfg["model"] = model_cfg
@@ -747,7 +759,7 @@ def _load_hoi_model_lazy(
     checkpoint_path: str | None,
     device: torch.device,
     *,
-    attach_mano: bool = False,
+    attach_mano: Optional[bool] = None,
 ) -> torch.nn.Module:
     """Lazy-import `models.hoi_net` (Track 3 — Alessio), rebuilding architecture from `ckpt['model_cfg']`."""
     if not checkpoint_path:
@@ -762,9 +774,10 @@ def _load_hoi_model_lazy(
 
     ckpt = torch.load(checkpoint_path, map_location="cpu", weights_only=False)
     hoi_cfg = _hoi_cfg_from_checkpoint(cfg, ckpt)
+    need_mano = bool(hoi_cfg["model"].get("use_phys_proj", False)) if attach_mano is None else bool(attach_mano)
     if hasattr(hoi_mod, "build_hoi_model"):
         try:
-            model = hoi_mod.build_hoi_model(hoi_cfg, device=device, attach_mano=attach_mano)
+            model = hoi_mod.build_hoi_model(hoi_cfg, device=device, attach_mano=need_mano)
         except TypeError:
             model = hoi_mod.build_hoi_model(hoi_cfg, device=device)
     else:

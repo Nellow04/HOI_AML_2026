@@ -567,6 +567,95 @@ class TestTrainingAndCheckpointResume(unittest.TestCase):
             print_diagnostic_report(summary_nan, ckpt_label="mock_skip_pd.pth")
         self.assertIn("SKIPPED", buf2.getvalue())
 
+    def test_v4_allocentric_split_heads_gpu_aug_and_phys_projector(self) -> None:
+        from eval import _hoi_cfg_from_checkpoint
+        from models.hoi_net import PhysicalPenetrationProjector, crop_meta_to_ray_rotmat
+        from models.hoi_trainer import apply_gpu_inplane_aug
+        from models.losses import compute_rotation_loss
+
+        # 1) _hoi_cfg_from_checkpoint must NOT leak newer YAML keys into older checkpoints
+        old_v1 = {"model_cfg": {"backbone_type": "hamer", "use_crop_meta": True}}
+        newer_yaml = {"model": {"backbone_type": "hamer", "use_obj_rgb_branch": True}}
+        rebuilt = _hoi_cfg_from_checkpoint(newer_yaml, old_v1)
+        self.assertNotIn("use_obj_rgb_branch", rebuilt["model"])
+
+        # 2) crop_meta_to_ray_rotmat exact SO(3) & identity at principal point
+        cm = torch.tensor([[0.0, 0.0, 0.3, 0.5, 0.5, 0.2, 0.8], [0.25, -0.15, 0.3, 0.7, 0.3, 0.2, 0.8]])
+        R_ray = crop_meta_to_ray_rotmat(cm, 2, torch.device("cpu"))
+        self.assertTrue(torch.allclose(R_ray[0], torch.eye(3), atol=1e-5))
+        orth = R_ray.transpose(-1, -2) @ R_ray
+        self.assertTrue(torch.allclose(orth, torch.eye(3).unsqueeze(0).expand(2, -1, -1), atol=1e-5))
+        self.assertTrue(torch.allclose(torch.linalg.det(R_ray), torch.ones(2), atol=1e-5))
+
+        # 3) PhysicalPenetrationProjector resolves 20 mm penetration and is no-op when non-penetrating
+        bank, nrms = load_ycb_surface_bank(use_mock=True, num_points=256)
+        proj = PhysicalPenetrationProjector(bank, nrms, steps=10, step_size=0.9, clearance_m=0.002, max_shift_m=0.08)
+        cls0 = torch.tensor([0], dtype=torch.long)
+        R_id = torch.eye(3).unsqueeze(0)
+        obj_t_pen = torch.tensor([[0.0, 0.0, 0.70]])
+        # Hand cluster sits near object center (deep inside ~40 mm sphere)
+        hv_inside = torch.tensor([[[0.02, 0.0, 0.70]]]).expand(1, 778, 3).clone()
+        t_fixed = proj(obj_t_pen, R_id, hv_inside, cls0)
+        # Distance from hand to object center should increase past sphere radius (~0.04 m)
+        dist_before = (hv_inside[:, 0] - obj_t_pen).norm().item()
+        dist_after = (hv_inside[:, 0] - t_fixed).norm().item()
+        self.assertGreater(dist_after, dist_before + 0.015)
+
+        hv_outside = torch.tensor([[[0.25, 0.0, 0.70]]]).expand(1, 778, 3).clone()
+        t_noop = proj(obj_t_pen, R_id, hv_outside, cls0)
+        self.assertTrue(torch.allclose(t_noop, obj_t_pen, atol=1e-6))
+
+        # 4) GPU 3D-consistent in-plane aug produces valid SO(3) R_aug and preserves object norms
+        batch = _make_synthetic_batch(4)
+        warped, aug_batch, R_aug = apply_gpu_inplane_aug(
+            batch["image"], batch, device=torch.device("cpu"), rot_deg=45.0, scale_range=(0.9, 1.1), shift_frac=0.05, p=1.0
+        )
+        self.assertEqual(warped.shape, batch["image"].shape)
+        self.assertIsNotNone(R_aug)
+        self.assertTrue(torch.allclose(torch.linalg.det(R_aug), torch.ones(4), atol=1e-5))
+        self.assertTrue(
+            torch.allclose(aug_batch["rel_trans"].norm(dim=-1), batch["rel_trans"].norm(dim=-1), atol=1e-4)
+        )
+
+        # 5) Symmetry-masked rotation loss returns exact 0 when all samples masked out
+        q_rand = torch.nn.functional.normalize(torch.randn(4, 4), dim=-1)
+        R_a = torch.eye(3).unsqueeze(0).expand(4, -1, -1)
+        zero_mask = torch.zeros(4, dtype=torch.bool)
+        l_masked = compute_rotation_loss(q_rand, q_rand, pred_rotmat=R_a, gt_rotmat=-R_a, mode="rotmat", sample_mask=zero_mask)
+        self.assertEqual(l_masked.item(), 0.0)
+
+        # 6) End-to-end v4 HOINet + Stage-1 hand init transfer (512 hand heads -> 384 obj heads)
+        from models.hoi_trainer import init_hand_from_checkpoint
+
+        cfg_s1 = load_config("configs/hoi_improved.yaml", profile="cpu_debug")
+        cfg_s1["model"]["use_obj_rgb_branch"] = False
+        m_s1 = build_hoi_model(cfg_s1, device="cpu", use_mock_backbone=True, use_mock_mano=True)
+
+        cfg_v4 = load_config("configs/hoi_v4_dinov2.yaml", profile="cpu_debug")
+        cfg_v4["model"]["use_obj_rgb_branch"] = False  # keeps test runnable without timm/torchvision
+        m_v4 = build_hoi_model(cfg_v4, device="cpu", use_mock_backbone=True, use_mock_mano=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            s1_ckpt = Path(tmp) / "s1.pth"
+            torch.save({"model_state_dict": extract_trainable_state_dict(m_s1), "model_cfg": cfg_s1["model"]}, s1_ckpt)
+            n_loaded = init_hand_from_checkpoint(s1_ckpt, m_v4, freeze_hand=True, map_location="cpu")
+            self.assertGreater(n_loaded, 10)
+        crit_v4 = build_hoi_loss(cfg_v4, device="cpu", mano_layer=m_v4.mano_layer, use_mock_ycb_points=True)
+        out_tr = m_v4(
+            batch["image"], batch["crop_meta"], batch["obj_class_idx"],
+            is_left_hand=batch["is_left_hand"], mano_betas=batch["mano_betas"], aug_rotmat=R_aug,
+        )
+        loss_tr, _ = crit_v4(out_tr, aug_batch)
+        loss_tr.backward()
+        self.assertTrue(torch.isfinite(loss_tr))
+        self.assertTrue(any(p.grad is not None for p in m_v4.object_pose_head.parameters()))
+        self.assertTrue(all(p.grad is None for p in m_v4.hand_pose_head.parameters()))
+
+        m_v4.eval()
+        with torch.no_grad():
+            out_ev = m_v4(batch["image"], batch["crop_meta"], batch["obj_class_idx"], is_left_hand=batch["is_left_hand"])
+        self.assertIn("obj_trans_raw", out_ev)
+        self.assertEqual(out_ev["obj_trans"].shape, (4, 3))
+
 
 if __name__ == "__main__":
     unittest.main()

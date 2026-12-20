@@ -1,0 +1,98 @@
+# ==============================================================================
+# Part 3 — HOI v4 (Frozen DINOv2-Small + Allocentric Decoupled Per-Class Heads
+#          + GPU 3D-Consistent In-Plane Aug + Symmetry-Safe Loss + Phys Proj)
+# ==============================================================================
+# Designed from our exact Val diagnostic breakdown of v2 (Train ADD=14.1 mm / Rot=10.5°
+# vs Val ADD=98.1 mm / Rot=110.0° / PD=10.68 mm):
+#   1. Freeze Stage-1 hand (`--init-hand-from hoi_best.pth --freeze-hand`), locking all
+#      8 hand metrics far below Baseline (MPVPE=42.02 mm, PAV=5.51 mm, AUCJ=0.39).
+#   2. Decoupled anti-shortcut ObjectPoseHead (`obj_split_heads: true`):
+#      - Rotation sub-head sees ONLY frozen DINOv2-Small spatial features + class emb
+#        (eliminates `crop_meta` camera-ID and `shared_feat` 80-scene memorization!).
+#      - Per-class 6D allocentric readouts (`obj_rot_allocentric`, `obj_per_class_outputs`)
+#        align visual viewpoint cleanly across all 8 DexYCB cameras into each YCB CAD frame.
+#   3. Exact GPU-vectorized 3D-consistent in-plane rotation (±45°) + scale/shift jitter
+#      prevents 4-trial memorization without CPU bottlenecks.
+#   4. Symmetry-safe training (`use_symmetric_adds: true`, `mask_rot_on_symmetric: true`)
+#      + perturbed penetration regularization + inference-time `PhysicalPenetrationProjector`
+#      resolves interpenetration cleanly (target PD < 2.0 mm).
+
+experiment:
+  name: "p3_hoi_v4_dinov2"
+  seed: 42
+
+dataset:
+  canonical_right_hand: false
+
+model:
+  backbone_type: "hamer"
+  backbone_dim: 1280
+  proj_hidden_dim: 1024
+  head_hidden_dim: 512            # Matches Stage-1 `hoi_best.pth` hand heads exactly!
+  obj_head_hidden_dim: 384        # Leaner object sub-heads to prevent 80-scene overfitting
+  obj_emb_dim: 64
+  use_hand_side_emb: false
+  dropout: 0.35
+  use_crop_meta: true
+  use_cliff_trans: true
+  obj_trans_mode: "hand_residual"
+  obj_rot_mode: "rot6d"
+  obj_use_hand_pose: false
+  use_obj_rgb_branch: true
+  obj_rgb_backbone: "dinov2_vits14"  # 0 trainable backbone params -> zero tabletop memorization!
+  obj_rgb_dim: 256
+  obj_rgb_pretrained: true
+  obj_rgb_freeze_early: true
+  obj_split_heads: true              # Decouple translation & rotation; kill camera-ID shortcut
+  obj_rot_allocentric: true          # Predict R_allo & dt_allo in crop-ray frame -> R_ray @ ...
+  obj_per_class_outputs: true        # Dedicated 6D rot & 3D trans readout per YCB CAD frame
+  use_phys_proj: true                # Inference-time physical non-penetration projection (no GT!)
+  phys_proj_num_points: 512
+  phys_proj_steps: 8
+  phys_proj_step_size: 0.85
+  phys_proj_clearance_m: 0.0015
+  phys_proj_max_shift_m: 0.045
+  default_depth_m: 0.65
+  joints_source: "rel_head"
+
+loss:
+  coord_loss_type: "smooth_l1"
+  rot_loss_type: "rotmat"
+  use_symmetric_adds: true           # ADD-S on YCB_SYMMETRIC_IDS during training
+  mask_rot_on_symmetric: true        # Do not force conflicting rotmat MSE on symmetric objects
+  w_mano_pose: 0.0                   # Frozen in Stage-2 (no-op)
+  w_mano_trans: 0.0
+  w_mesh_verts: 0.0
+  w_mano_joints: 0.0
+  w_joints_rel: 0.0
+  w_obj_trans: 25.0
+  w_obj_rot: 4.0
+  w_rel_trans: 25.0
+  w_obj_points_add: 35.0             # Strong direct 256-point YCB ADD supervision
+  num_obj_points: 256
+  w_reproj_2d: 0.0
+  w_penetration: 30.0                # Exact-normal max-PD penalty with 0 mm free margin
+  penetration_margin_m: 0.0
+  penetration_max_weight: 1.5
+  penetration_hand_grad_scale: 0.0
+  penetration_hand_noise_m: 0.015    # 15 mm hand jitter so penetration loss fires on Train too!
+
+training:
+  epochs: 15
+  lr: 4.0e-4
+  obj_rgb_lr_mult: 1.0               # DINOv2 is frozen; train fresh 4x4 spatial neck at full LR
+  min_lr: 5.0e-6
+  weight_decay: 1.0e-2
+  warmup_epochs: 2
+  grad_clip_norm: 5.0
+  cached_feat_noise_std: 0.05
+  obj_aug_rot_deg: 45.0              # Exact 3D-consistent GPU in-plane rotation (±45°)
+  obj_aug_scale_range: [0.85, 1.15]  # Random zoom jitter
+  obj_aug_shift_frac: 0.08           # Random translation jitter
+  obj_aug_p: 0.85
+  eval_pd_every: 0                   # Run stratified/full PD check right after training
+  checkpoint_prefix: "hoi_v4_dinov2" # Safe dedicated name (never overwrites hoi_best.pth)
+
+checkpointing:
+  save_every_epoch: true
+  keep_best_metric: "val/add"        # Hand is frozen at MPVPE=42.02 mm -> optimize Val ADD directly!

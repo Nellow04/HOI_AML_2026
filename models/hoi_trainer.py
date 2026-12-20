@@ -17,9 +17,12 @@ from typing import Any, Dict, Optional, Tuple
 
 import numpy as np
 import torch
+import torch.nn.functional as F
 from torch.utils.data import DataLoader, Dataset
 from tqdm import tqdm
 
+from models.hoi_net import crop_meta_to_ray_rotmat
+from models.mano_diff import rotmat_to_quat_torch
 from utils.metrics import HOIMetricAccumulator
 
 # Frozen submodules omitted from `.pth` checkpoints (saves ~2.5 GB per checkpoint on Drive)
@@ -262,21 +265,116 @@ def build_optimizer_and_scheduler(
     return optimizer, torch.optim.lr_scheduler.LambdaLR(optimizer, lr_lambda=_lr_lambda)
 
 
+def apply_gpu_inplane_aug(
+    image: torch.Tensor,
+    batch: Dict[str, torch.Tensor],
+    device: torch.device,
+    rot_deg: float = 0.0,
+    scale_range: Tuple[float, float] = (1.0, 1.0),
+    shift_frac: float = 0.0,
+    p: float = 0.85,
+) -> Tuple[torch.Tensor, Dict[str, torch.Tensor], Optional[torch.Tensor]]:
+    """Exact GPU-vectorized 3D-consistent in-plane rotation + scale/shift crop augmentation.
+
+    Warps `image (B, 3, H, W)` around its center by random `(angle, scale, shift)` and applies
+    the exact matching 3D rotation `R_aug = R_ray @ R_z(angle) @ R_ray^T` to the object pose
+    targets (`obj_rotmat`, `obj_quat`, `rel_trans`, `obj_trans`).
+    """
+    s_lo, s_hi = float(scale_range[0]), float(scale_range[1])
+    if rot_deg <= 0.0 and shift_frac <= 0.0 and abs(s_lo - 1.0) < 1e-6 and abs(s_hi - 1.0) < 1e-6:
+        return image, batch, None
+
+    bsz = image.shape[0]
+    img_f = image.float()
+    apply_mask = torch.rand(bsz, device=device) < float(p)
+    if not bool(apply_mask.any()):
+        return image, batch, None
+
+    # Sample per-sample rotation angle (rad), zoom scale, and normalized shift
+    max_rad = math.radians(max(float(rot_deg), 0.0))
+    angles = (torch.rand(bsz, device=device) * 2.0 - 1.0) * max_rad
+    angles = torch.where(apply_mask, angles, torch.zeros_like(angles))
+
+    scales = torch.rand(bsz, device=device) * (s_hi - s_lo) + s_lo
+    scales = torch.where(apply_mask, scales, torch.ones_like(scales))
+
+    sf = max(float(shift_frac), 0.0)
+    tx = (torch.rand(bsz, device=device) * 2.0 - 1.0) * sf
+    ty = (torch.rand(bsz, device=device) * 2.0 - 1.0) * sf
+    tx = torch.where(apply_mask, tx, torch.zeros_like(tx))
+    ty = torch.where(apply_mask, ty, torch.zeros_like(ty))
+
+    c = torch.cos(angles)
+    s = torch.sin(angles)
+    inv_s = 1.0 / scales.clamp(min=1e-4)
+
+    # Inverse affine matrix (out -> in) matching forward 3D rotation R_z(+angle) in (+x right, +y down, +z forward)
+    theta = torch.zeros(bsz, 2, 3, device=device, dtype=torch.float32)
+    theta[:, 0, 0] = inv_s * c
+    theta[:, 0, 1] = inv_s * s
+    theta[:, 0, 2] = tx
+    theta[:, 1, 0] = -inv_s * s
+    theta[:, 1, 1] = inv_s * c
+    theta[:, 1, 2] = ty
+
+    grid = F.affine_grid(theta, img_f.size(), align_corners=False)
+    warped = F.grid_sample(img_f, grid, mode="bilinear", padding_mode="zeros", align_corners=False).to(dtype=image.dtype)
+
+    # Exact 3D rotation around the crop center ray: R_aug = R_ray @ R_z(angle) @ R_ray^T
+    if max_rad <= 0.0:
+        return warped, batch, None
+
+    zeros = torch.zeros_like(c)
+    ones = torch.ones_like(c)
+    R_z = torch.stack(
+        [
+            torch.stack([c, -s, zeros], dim=-1),
+            torch.stack([s, c, zeros], dim=-1),
+            torch.stack([zeros, zeros, ones], dim=-1),
+        ],
+        dim=-2,
+    )
+    crop_meta = batch["crop_meta"].to(device=device, dtype=torch.float32)
+    R_ray = crop_meta_to_ray_rotmat(crop_meta, bsz, device)
+    R_aug = torch.bmm(torch.bmm(R_ray, R_z), R_ray.transpose(-1, -2))
+
+    # Rotate object 3D GT targets consistently in a shallow batch copy
+    aug_batch = dict(batch)
+    gt_R = batch["obj_rotmat"].to(device=device, dtype=torch.float32)
+    gt_R_aug = torch.bmm(R_aug, gt_R)
+    gt_q_aug = rotmat_to_quat_torch(gt_R_aug, canonical_positive_w=True)
+    gt_rel = batch["rel_trans"].to(device=device, dtype=torch.float32)
+    gt_rel_aug = torch.bmm(R_aug, gt_rel.unsqueeze(-1)).squeeze(-1)
+    gt_wrist = batch["hand_joints_3d"][:, 0].to(device=device, dtype=torch.float32)
+    gt_obj_t_aug = gt_wrist + gt_rel_aug
+
+    aug_batch["obj_rotmat"] = gt_R_aug
+    aug_batch["obj_quat"] = gt_q_aug
+    aug_batch["rel_trans"] = gt_rel_aug
+    aug_batch["obj_trans"] = gt_obj_t_aug
+    return warped, aug_batch, R_aug
+
+
 def _forward_batch(
     model: torch.nn.Module,
     batch: Dict[str, torch.Tensor],
     device: torch.device,
     cached_feat_noise_std: float = 0.0,
+    image_override: Optional[torch.Tensor] = None,
+    aug_rotmat: Optional[torch.Tensor] = None,
 ) -> Dict[str, torch.Tensor]:
     cached = batch.get("cached_vit_feat")
-    raw_img = batch.get("image")
-    has_img = raw_img is not None and raw_img.ndim == 4 and raw_img.numel() > 0
-    image = raw_img.to(device, non_blocking=True) if has_img else None
+    if image_override is not None:
+        image = image_override
+    else:
+        raw_img = batch.get("image")
+        has_img = raw_img is not None and raw_img.ndim == 4 and raw_img.numel() > 0
+        image = raw_img.to(device, non_blocking=True) if has_img else None
     cached_t = cached.to(device, non_blocking=True) if cached is not None else None
     if cached_t is not None and model.training and cached_feat_noise_std > 0.0:
         feat_scale = cached_t.detach().float().std().clamp(min=1e-6)
         cached_t = cached_t + (cached_feat_noise_std * feat_scale) * torch.randn_like(cached_t)
-    return model(
+    kw: Dict[str, Any] = dict(
         image=image,
         crop_meta=batch["crop_meta"].to(device, non_blocking=True),
         obj_class_idx=batch["obj_class_idx"].to(device, non_blocking=True),
@@ -284,6 +382,9 @@ def _forward_batch(
         mano_betas=batch["mano_betas"].to(device, non_blocking=True),
         cached_vit_feat=cached_t,
     )
+    if aug_rotmat is not None:
+        kw["aug_rotmat"] = aug_rotmat
+    return model(**kw)
 
 
 def _step_optimizer(
@@ -318,12 +419,22 @@ def train_one_epoch(
     grad_clip_norm: float = 1.0,
     max_steps: Optional[int] = None,
     cached_feat_noise_std: float = 0.0,
+    obj_aug_rot_deg: float = 0.0,
+    obj_aug_scale_range: Tuple[float, float] = (1.0, 1.0),
+    obj_aug_shift_frac: float = 0.0,
+    obj_aug_p: float = 0.85,
 ) -> Dict[str, float]:
     """Run one training epoch with AMP, gradient accumulation, and clipping."""
     model.train()
     grad_accum = max(int(grad_accum_steps), 1)
     use_amp = amp_dtype is not None and device.type == "cuda"
     use_fp16_scaler = scaler is not None and use_amp and amp_dtype == torch.float16
+    use_gpu_obj_aug = (
+        obj_aug_rot_deg > 0.0
+        or obj_aug_shift_frac > 0.0
+        or abs(float(obj_aug_scale_range[0]) - 1.0) > 1e-6
+        or abs(float(obj_aug_scale_range[1]) - 1.0) > 1e-6
+    )
 
     optimizer.zero_grad(set_to_none=True)
     params = [p for p in model.parameters() if p.requires_grad]
@@ -336,9 +447,33 @@ def train_one_epoch(
         if max_steps is not None and step >= max_steps:
             break
 
+        img_override: Optional[torch.Tensor] = None
+        aug_rotmat: Optional[torch.Tensor] = None
+        eff_batch = batch
+        if use_gpu_obj_aug:
+            raw_img = batch.get("image")
+            if raw_img is not None and raw_img.ndim == 4 and raw_img.numel() > 0:
+                img_gpu = raw_img.to(device, non_blocking=True)
+                img_override, eff_batch, aug_rotmat = apply_gpu_inplane_aug(
+                    img_gpu,
+                    batch,
+                    device=device,
+                    rot_deg=obj_aug_rot_deg,
+                    scale_range=obj_aug_scale_range,
+                    shift_frac=obj_aug_shift_frac,
+                    p=obj_aug_p,
+                )
+
         with torch.amp.autocast(device_type=device.type, dtype=amp_dtype, enabled=use_amp):
-            preds = _forward_batch(model, batch, device, cached_feat_noise_std=cached_feat_noise_std)
-            total_loss, loss_dict = criterion(preds, batch)
+            preds = _forward_batch(
+                model,
+                eff_batch,
+                device,
+                cached_feat_noise_std=cached_feat_noise_std,
+                image_override=img_override,
+                aug_rotmat=aug_rotmat,
+            )
+            total_loss, loss_dict = criterion(preds, eff_batch)
             if not torch.isfinite(total_loss):
                 raise FloatingPointError(f"Non-finite HOI training loss at step {step}: {loss_dict}")
             scaled = total_loss / float(grad_accum)
@@ -478,6 +613,11 @@ def run_hoi_training(
     best_key = str(ckpt_cfg.get("keep_best_metric", "val/mpvpe")).replace("val/", "")
     eval_pd_every = int(tcfg.get("eval_pd_every", 5))
     cached_feat_noise_std = float(tcfg.get("cached_feat_noise_std", 0.0))
+    obj_aug_rot_deg = float(tcfg.get("obj_aug_rot_deg", 0.0))
+    sr = tcfg.get("obj_aug_scale_range", [1.0, 1.0])
+    obj_aug_scale_range = (float(sr[0]), float(sr[1]))
+    obj_aug_shift_frac = float(tcfg.get("obj_aug_shift_frac", 0.0))
+    obj_aug_p = float(tcfg.get("obj_aug_p", 0.85))
 
     optimizer, scheduler = build_optimizer_and_scheduler(model, cfg, total_epochs=total_epochs)
     use_scaler = amp_dtype == torch.float16 and device.type == "cuda"
@@ -502,6 +642,10 @@ def run_hoi_training(
             grad_clip_norm=float(tcfg.get("grad_clip_norm", 1.0)),
             max_steps=max_train_steps,
             cached_feat_noise_std=cached_feat_noise_std,
+            obj_aug_rot_deg=obj_aug_rot_deg,
+            obj_aug_scale_range=obj_aug_scale_range,
+            obj_aug_shift_frac=obj_aug_shift_frac,
+            obj_aug_p=obj_aug_p,
         )
         scheduler.step()
 
